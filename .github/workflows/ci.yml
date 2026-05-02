@@ -1,0 +1,33 @@
+# Verifies typecheck + build pass on every PR into main. Doesn't deploy.
+# Pushes to main go through deploy.yml which runs the same checks plus a
+# GitHub Pages deploy.
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run typecheck
+
+      - run: npm run build
+        env:
+          # Match the deploy workflow so PR builds catch path issues.
+          ASTRO_BASE: /chunker-studio-website/

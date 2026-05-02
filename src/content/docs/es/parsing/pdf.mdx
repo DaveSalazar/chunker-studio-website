@@ -1,0 +1,43 @@
+---
+title: PDFs
+description: Análisis de PDF — offsets de página, detección de PDFs escaneados y limitaciones conocidas.
+---
+
+Los PDFs pasan por la build legacy de `pdfjs-dist` en un hilo *worker*. El texto de cada página se concatena con saltos de línea y se registra el offset acumulado de carácter de cada borde de página, para que el renderer pueda saltar de un chunk a su página fuente.
+
+## Offsets de página
+
+El parser construye un `pageOffsets: number[]` donde `pageOffsets[i]` es el offset (en caracteres) en el texto completo donde comienza la página `i+1`.
+
+```
+pageOffsets[0] === 0
+pageOffsets[1] === <caracteres en la página 1>
+pageOffsets[2] === <caracteres en las páginas 1+2>
+```
+
+Dado el `startOffset` de un chunk, encuentras la página fuente con una búsqueda binaria (`pageForChunk` en el renderer). Haz clic en cualquier chunk y la vista previa del PDF se desplaza a esa página.
+
+## Detección de PDFs escaneados
+
+Un PDF escaneado no tiene capa de texto — solo datos de imagen por página. `pdfjs-dist` extrae alegremente una cadena vacía de cada una, así que el parser comprueba: si el promedio de texto-por-página está por debajo de ~100 caracteres, marca el documento con `unsupportedReason: "scanned-pdf"` y se detiene.
+
+La UI luego muestra un estado "Formato no soportado" en lugar de ejecutar el segmentador sobre espacios en blanco. Para procesar PDFs escaneados necesitas un paso de OCR aguas arriba (p. ej., `tesseract` a un `.txt`, luego abre ese).
+
+## Saltos de línea con guion
+
+Los PDFs frecuentemente parten palabras largas a través de saltos de línea con un guion final — `jurisdic-\nción`. El normalizador del segmentador puede volver a unirlas (`dehyphenate: true` en ajustes). El parser de PDF deja el texto crudo tal cual para que el normalizador siga siendo el único lugar que decide si deshacerlo.
+
+La regex de unión de guiones coincide con `(\w)-\n([a-záéíóúüñ])` — el segundo carácter debe ser minúscula, de lo contrario probablemente sea un salto real de oración (`...código.\nDisposiciones...`).
+
+## Limitaciones conocidas
+
+- **Sin OCR.** La detección de PDFs escaneados es un rechazo, no un fallback.
+- **Las tablas se aplanan mal.** La extracción de texto de PDF preserva el orden de lectura, no la estructura de columnas. Las tablas se convierten en párrafos envueltos del contenido de las celdas.
+- **Sin heurística de encabezados/pies.** Encabezados/pies repetidos llegan como texto en cada página; el segmentador filtra patrones comunes ("Página 1 de 50", "Page 1 of 50") en la normalización, pero los encabezados a medida se filtran sin detectar.
+- **Algunas fuentes codifican glifos sin mapas ToUnicode.** Estos se renderizan como `?` o cadenas vacías en el texto extraído. Aparece una advertencia pero el análisis continúa.
+
+## Notas de rendimiento
+
+El análisis de PDF corre fuera del hilo del renderer (en un `Worker`) para que la UI siga respondiendo en documentos de 500 páginas. El throughput es de aproximadamente 1–2 segundos por cada 100 páginas en hardware moderno; el cuello de botella es la extracción de texto de `pdfjs`, no la I/O.
+
+Reabrir un PDF previamente analizado omite el análisis por completo — es una búsqueda puntual en SQLite por el hash del archivo.

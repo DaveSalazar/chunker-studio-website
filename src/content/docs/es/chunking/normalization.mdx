@@ -1,0 +1,57 @@
+---
+title: Normalización
+description: NFC unicode, unión de guiones y eliminación de líneas de ruido — qué hace cada paso y por qué.
+---
+
+El normalizador prepara el texto analizado para ser dividido. Es idempotente: ejecutarlo dos veces produce la misma salida que ejecutarlo una vez. Esa propiedad importa porque el `normalizedText` cacheado es lo que se persiste junto a los chunks.
+
+## NFC unicode
+
+Cada entrada se normaliza a **NFC** (descomposición canónica, luego composición canónica). Esto colapsa variantes de acento en code points individuales para que `ñ` siempre signifique la misma secuencia de bytes sin importar de dónde venga el archivo.
+
+Sin NFC, la regex del divisor de artículos `DISPOSICI[OÓ]N(?:ES)?` fallaría en documentos creados en sistemas que emiten `Ó` como `O` + acento agudo combinable (forma NFD). NFC le da al divisor una entrada canónica única contra la cual hacer *match*.
+
+NFC siempre se aplica — no hay ajuste para deshabilitarlo.
+
+## Unión de guiones (dehyphenation)
+
+Los PDFs frecuentemente parten palabras largas a través de saltos de línea con un guion final:
+
+```
+La parte deman-
+dante alegó que…
+```
+
+Cuando `dehyphenate: true` (el predeterminado), la regex `(\w)-\n([a-záéíóúüñ])` vuelve a unir la palabra: `demandante`. La restricción de minúscula sobre el segundo carácter evita destrozar saltos reales de oración como `the rule.\nNew rules apply.`
+
+Apaga la unión de guiones si trabajas con documentos que usan layout con guiones intencionalmente (raro en documentos legales, más común en poesía o demos tipográficos).
+
+## Patrones de líneas de ruido
+
+Un puñado de regex descartan líneas que coinciden con patrones de ruido conocidos. Estas corren línea por línea; solo se eliminan líneas que coinciden completamente.
+
+| Patrón | Captura |
+| --- | --- |
+| `^(?:página\|pagina\|page)\s+\d+\s+(?:de\|of)\s+\d+$` | "Página 1 de 50" / "Page 1 of 50" |
+| `^\d{1,4}$` | Números de página solos en una línea |
+| `^(?:www\.)?lexis(?:\.com)?(?:\.ec)?$` | Pies con URL de Lexis |
+| `^(?:www\.)?derechoecuador\.com$` | Pie de editor específico |
+| `^registro\s+oficial\s+(?:n[°º]?\|#)?\s*\d+` | Referencias a la gaceta ecuatoriana |
+| `^[-_=]{5,}$` | Líneas decorativas separadoras (`====`, `----`) |
+
+La lista es deliberadamente estrecha — los falsos positivos borrarían contenido real. Añadir más patrones es un cambio de una línea en `DefaultTextNormalizer`.
+
+## Colapso de espacios en blanco
+
+Después de la eliminación de ruido, dos pasadas limpian:
+
+- **Espacio antes de salto de línea**: `[ \t]+\n` → `\n`. Evita que tabs sobrantes rompan la detección de encabezados (`CAPÍTULO I  \n` no coincidiría con `^CAPÍTULO`).
+- **Colapso multi-vacío**: `\n{3,}` → `\n\n`. Tres o más saltos de línea consecutivos colapsan en una sola línea en blanco. El modo párrafo del divisor se basa en bordes de líneas en blanco, así que el espacio en blanco excesivo lo rompería.
+
+El resultado completo se aplica `.trim()` para que líneas en blanco al inicio/final no aparezcan como el primer o último chunk.
+
+## Bilingüe: español e inglés
+
+El patrón "Page X of Y" / "Página X de Y" se extendió para aceptar ambas formas en la misma regex, así que el mismo normalizador maneja documentos bilingües o de idiomas mezclados sin configuración.
+
+Los patrones de marcador de artículo (usados por el divisor, no el normalizador) similarmente manejan ambos idiomas — ver [Segmentación por artículo](/es/chunking/article-aware/).

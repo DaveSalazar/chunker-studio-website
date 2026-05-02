@@ -1,0 +1,57 @@
+---
+title: The chunking pipeline
+description: How parsed text becomes a list of scored, filtered, manually-editable chunks.
+---
+
+Chunking happens in five stages, in order. Each stage's output is the next stage's input — that's what makes the pipeline easy to test in isolation.
+
+```
+parsed text
+   │
+   ▼
+1. Normalize       (NFC, dehyphenate, drop noise)
+2. Split           (article-aware OR paragraph)
+3. Score           (token + char counts, single tiktoken pass)
+4. Filter          (min-char, heading-only, letter-ratio)
+5. Persist         (cache by textHash + settingsHash)
+```
+
+## 1. Normalize
+
+The parsed text is first canonicalized. Unicode is normalized to NFC, soft-hyphenation across line breaks is undone (when enabled), and noise lines (page footers, common URL patterns) are removed. The output is what the rest of the pipeline operates on. See [Normalization](/chunking/normalization/).
+
+## 2. Split
+
+The chunker counts article markers (`Art. N`, `Article N`, `Sec. N`, `§ N`). If it finds three or more and `splitByArticle` is on, it uses [Article-aware splitting](/chunking/article-aware/). Otherwise it falls back to [Paragraph-mode splitting](/chunking/paragraph-fallback/). The output is a list of `RawChunk`s — text spans with start/end offsets, optional article identifier, optional heading.
+
+## 3. Score
+
+A single batched call to `js-tiktoken` counts tokens for every chunk in one pass (faster than per-chunk calls — `tiktoken`'s init cost dominates). Each chunk gets:
+
+- `tokenCount` — exact `cl100k_base` count (matches OpenAI's `text-embedding-3-*`)
+- `charCount` — `text.length` after trimming
+- `index` — 1-based position
+
+## 4. Filter
+
+Three rules drop noise without touching the splitter:
+
+- **Min-char** — chunks shorter than `minChunkChars` after trimming are dropped.
+- **Heading-only** — a single-line chunk that matches the heading pattern (`CAPÍTULO`, `CHAPTER`, etc.) with no body underneath is dropped. Otherwise we'd emit a chunk that's just `"TÍTULO PRELIMINAR"` with no content.
+- **Letter ratio** — chunks where letters make up less than `letterRatio` percent of the text are dropped (filters out tables of numbers, addresses, citation lists).
+
+## 5. Persist
+
+The final chunk list is cached in the local SQLite database keyed on `(textHash, settingsHash)`. Re-running the chunker with the same settings on the same text returns instantly from cache. Re-running with different settings is a different cache entry — the previous run isn't evicted.
+
+Manual edits made to chunks (boundary drags) are stored in the same row but flagged `manually_edited = 1`, so a re-chunk replaces the auto-generated rows but preserves your edits. See [Session cache](/storage/session-cache/).
+
+## Why this order
+
+Normalization is first because the splitter's regexes assume canonicalized text — Spanish accents in NFD form would break `DISPOSICI[OÓ]N(?:ES)?`. Filtering is last because the splitter doesn't know about empty heading-only chunks until it produces them. Scoring sits between split and filter so the filters can use token counts without re-tokenizing.
+
+## Cache invalidation
+
+The settings hash includes only the chunker-output-affecting fields: `maxChunkTokens`, `minChunkChars`, `headingLookback`, `letterRatio`, `dehyphenate`, `splitByArticle`. View-only fields (`duplicateMinChars`, `dropDuplicates`) are deliberately excluded so toggling them doesn't invalidate the cache.
+
+If you change those view-only fields, the chunks panel re-renders but the chunker doesn't re-run.

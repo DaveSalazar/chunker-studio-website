@@ -1,0 +1,48 @@
+---
+title: Interface tour
+description: A guided look at the workspace — tabs, panels, and where each piece of state lives.
+---
+
+Chunker Studio's window is split into a few persistent regions. Once you know what each one is for, the rest of the docs index is easier to navigate.
+
+## The top bar
+
+Along the top: the Chunker Studio logo and version, a **File** menu (Open, Open Folder, Recent), a **Settings** button (opens the right-side drawer), and a **Configure** button that opens the Schemas / Embedding / Database settings panel.
+
+The version number is also the version of the build you're running — useful when filing issues.
+
+## The tab strip
+
+Each opened document is a tab. Tabs persist across re-launches: closing the window and re-opening it brings back the same set, with each document's parse + chunk results re-loaded from the session cache (no re-work).
+
+A small indicator next to each tab name reflects state:
+- **Spinner** — parse or chunk in progress
+- **Solid dot** — done, chunks ready
+- **Warning** — parse warnings (hover for details, e.g. "scanned PDF, no text extracted")
+
+## The document panel (left)
+
+Shows the source. For PDFs, this is a real PDF preview rendered via `pdfjs-dist`. For DOCX/TXT/MD, it's the normalized text in a monospace view.
+
+Clicking any chunk in the right panel highlights the corresponding span here. For PDFs, the preview also auto-scrolls to the page containing that span.
+
+## The chunks panel (right)
+
+A virtualized list of chunks. The list uses [react-window](https://github.com/bvaughn/react-window) so a 5,000-chunk document scrolls as fast as a 50-chunk one.
+
+Each chunk row shows index, article, heading, and counts. The row body shows the chunk text. Long chunks truncate with "show more" — click to expand.
+
+Between adjacent chunk rows, a thin **boundary handle** lets you drag the split point. See [Manual chunk editing](/chunking/manual-editing/).
+
+## The settings drawer
+
+Slides out from the right when you click **Settings** in the top bar. Three groups:
+- **Splitting** — `splitByArticle`, `maxChunkTokens`, `headingLookback`, `dehyphenate`
+- **Filtering** — `minChunkChars`, `letterRatio`
+- **View-only** — `duplicateMinChars`, `dropDuplicates` (don't affect chunker output, only how the panel displays)
+
+Changes apply live. Each unique combination is cached, so flipping settings back and forth is free after the first run.
+
+## The status bar
+
+Bottom of the window. Shows parse/chunk timing, cache hit/miss for the active tab, and any in-flight ingestion progress. When ingesting, a progress bar tracks the embedding + writing phases.

@@ -1,0 +1,43 @@
+---
+title: PDFs
+description: PDF parsing — page offsets, scanned-PDF detection, and known limitations.
+---
+
+PDFs go through `pdfjs-dist`'s legacy build in a worker thread. Each page's text is concatenated with newlines, and the cumulative character offset of each page boundary is recorded so the renderer can jump from a chunk back to its source page.
+
+## Page offsets
+
+The parser builds a `pageOffsets: number[]` where `pageOffsets[i]` is the character offset in the full text where page `i+1` begins.
+
+```
+pageOffsets[0] === 0
+pageOffsets[1] === <chars in page 1>
+pageOffsets[2] === <chars in pages 1+2>
+```
+
+Given a chunk's `startOffset`, you find the source page with a binary search (`pageForChunk` in the renderer). Click any chunk and the PDF preview scrolls to that page.
+
+## Scanned-PDF detection
+
+A scanned PDF has no text layer — only image data per page. `pdfjs-dist` happily extracts an empty string from each, so the parser checks: if the average text-per-page is below ~100 characters, it flags the document with `unsupportedReason: "scanned-pdf"` and stops.
+
+The UI then renders a "Format not supported" state instead of running the chunker on whitespace. To process scanned PDFs you need an OCR step upstream (e.g., `tesseract` to a `.txt`, then open that).
+
+## Hyphenated line breaks
+
+PDFs frequently break long words across lines with a trailing hyphen — `jurisdic-\nción`. The chunker's normalizer can re-join these (`dehyphenate: true` in settings). The PDF parser leaves the raw text as-is so the normalizer remains the single place that decides whether to undo it.
+
+The dehyphenation regex matches `(\w)-\n([a-záéíóúüñ])` — the second character must be lower-case, otherwise it's likely a real sentence break (`...code.\nDispositions...`).
+
+## Known limitations
+
+- **No OCR.** Scanned-PDF detection is a refusal, not a fallback.
+- **Tables flatten badly.** PDF text extraction preserves reading order, not column structure. Tables become wrapped paragraphs of cell content.
+- **No headers/footers heuristic.** Repeated headers/footers come through as text on every page; the chunker filters common patterns ("Página 1 de 50", "Page 1 of 50") in normalization, but bespoke headers leak through.
+- **Some fonts encode glyphs without ToUnicode maps.** These render as `?` or empty strings in the extracted text. A warning surfaces but the parse otherwise continues.
+
+## Performance notes
+
+PDF parsing runs off the renderer thread (in a `Worker`) so the UI stays responsive on 500-page documents. Throughput is roughly 1–2 seconds per 100 pages on modern hardware; the bottleneck is `pdfjs`'s text extraction, not I/O.
+
+Re-opening a previously parsed PDF skips parsing entirely — it's a SQLite point lookup keyed on the file's hash.

@@ -1,0 +1,52 @@
+---
+title: Ollama provider
+description: Embedding locally with an Ollama server — no API keys, no token costs.
+---
+
+Ollama runs as a local server (default `http://localhost:11434`) and exposes an embeddings endpoint per model. Chunker Studio fans out one HTTP request per chunk with a small concurrency limit — Ollama's API takes one prompt at a time.
+
+## Installing Ollama
+
+Pick whichever installer fits your platform:
+
+- **macOS**: `brew install ollama` or download from [ollama.com](https://ollama.com)
+- **Linux**: `curl -fsSL https://ollama.com/install.sh | sh`
+- **Windows**: download the installer from [ollama.com](https://ollama.com)
+
+After install, the `ollama` CLI is available and the server can be started with `ollama serve` (or runs as a system service depending on the platform).
+
+## Pulling an embedding model
+
+Ollama hosts a handful of embedding models. The defaults work well:
+
+```bash
+ollama pull nomic-embed-text       # 768 dims, fast, English-strong
+ollama pull mxbai-embed-large      # 1024 dims, multilingual
+ollama pull snowflake-arctic-embed # 768 dims, retrieval-tuned
+```
+
+The first pull downloads the model weights (~250-1500 MB depending on the model). Subsequent runs are instant.
+
+## Configuring the URL
+
+Open **Configure → Embedding → Ollama**. The default base URL is `http://localhost:11434` — leave it blank to use the default, or set it explicitly if Ollama is running on another host or port.
+
+Trailing slashes are stripped automatically. `http://host:11434///` and `http://host:11434` both work.
+
+## Probing dimensions
+
+Unlike OpenAI's hardcoded model→dim map, Ollama doesn't publish dimensions in a stable list — they vary per model and per quantization. The settings panel has a **Probe** button that issues a one-prompt test embedding and reads the returned vector's length.
+
+The probed dimension is then stored in the schema profile so the provider can verify every later batch against it. Changing models requires re-probing.
+
+## What you give up vs. OpenAI
+
+- **No prompt-token reporting.** Ollama's embeddings endpoint doesn't return token counts. The provider always returns `promptTokens: 0`. Cost previews show "free" for Ollama profiles.
+- **Slower throughput.** Ollama serves one embedding per HTTP call; OpenAI does 100. Chunker Studio's Ollama provider runs 4 concurrent requests at a time, but a 1000-chunk document still takes longer than the same document on OpenAI.
+- **No quality SLA.** Open-source embedding models are generally one tier behind frontier closed models. For high-stakes retrieval, evaluate before committing.
+
+## Performance tuning
+
+The 4-way concurrency is hard-coded inside the provider. If you have a powerful local machine, you can run multiple Ollama instances behind a load balancer and point Chunker Studio at it. Each upstream still sees one prompt per call, but the LB fans out across them.
+
+For most desktop use, the default concurrency is fine — Ollama saturates the GPU at 1-2 in-flight prompts, so increasing concurrency past that doesn't help and adds queue contention.

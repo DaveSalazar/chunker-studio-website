@@ -1,0 +1,99 @@
+---
+title: El corpus pgvector
+description: Cómo aterrizan los chunks en Postgres y cómo se ve el SQL.
+---
+
+El corpus es donde sea que tu aplicación lea — una base de datos Postgres con la extensión [pgvector](https://github.com/pgvector/pgvector) instalada. Chunker Studio no posee el esquema; le apuntas a una tabla que ya creaste y el perfil de esquema le dice qué columnas escribir.
+
+## Configuración requerida de Postgres
+
+Una vez por base de datos:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS vector;
+```
+
+Luego crea la tabla a la que quieres que se escriban los chunks. Las columnas deben incluir lo que sea que el perfil de esquema nombre — al mínimo una columna de texto y una columna `vector(N)` donde `N` coincida con el `dimensions` fijado del perfil:
+
+```sql
+CREATE TABLE corpus_chunks (
+  id           bigserial PRIMARY KEY,
+  text         text NOT NULL,
+  embedding    vector(1536) NOT NULL,
+  article      text,
+  heading      text,
+  source_name  text NOT NULL,
+  source_type  text NOT NULL,
+  ingested_at  timestamptz NOT NULL DEFAULT now()
+);
+```
+
+`id` y `ingested_at` no son escritas por Chunker Studio — las llena `bigserial` y `DEFAULT now()` respectivamente. El perfil solo referencia las columnas que necesita escribir.
+
+## El layout de fila
+
+El escritor de ingesta emite un INSERT por ejecución de ingesta, con filas formadas según el perfil activo:
+
+```sql
+INSERT INTO "corpus_chunks" ("source_name", "source_type", "article", "heading", "text", "embedding")
+VALUES ($1, $2, $3, $4, $5, $6::vector), (...), ...
+```
+
+Las constantes por documento (los campos de documento) se repiten en cada fila — mismo `source_name` y `source_type` para cada chunk en esta ingesta. Los campos por chunk (`article`, `heading`, `text`, `embedding`) varían fila por fila.
+
+Los embeddings se codifican vía el helper `toSql` de pgvector al formato de literal `[1.0,2.0,3.0]`, luego se castean a `vector` del lado del servidor.
+
+## Entrecomillado de identificadores
+
+Cada identificador de columna y tabla del perfil se entrecomilla doblemente antes de ir al SQL. La rutina de entrecomillado duplica los caracteres `"` embebidos según la convención de Postgres:
+
+```ts
+quoteIdent("weird\"name")  // → "\"weird\"\"name\""
+quoteIdent("public.foo")   // → "\"public.foo\"" — el punto NO es separador
+```
+
+Esto trata los nombres de columna del perfil como entrada no confiable — los operadores pueden nombrar columnas con cualquier cosa, incluyendo palabras clave SQL como `"order"`, y el entrecomillado las maneja con seguridad. El editor restringe los nombres de columna a identificadores únicos no calificados, así que los nombres calificados por esquema (`public.corpus_chunks`) no están soportados a nivel de perfil.
+
+## Modos SSL
+
+El parámetro de query `sslmode` de la cadena de conexión controla TLS. Chunker Studio lo lee y configura `node-postgres` apropiadamente:
+
+| sslmode | rejectUnauthorized |
+| --- | --- |
+| (ausente) | `false` (sin TLS) |
+| `disable` / `prefer` | `false` (sin TLS) |
+| `require` / `verify-ca` | `false` (TLS sin verificación de certificado — cifra el cable pero no verifica la cadena de certificados) |
+| `verify-full` / `ssl=true` / `ssl=1` | `true` (verificación completa — recomendado para producción) |
+
+Usa `verify-full` para proveedores de Postgres hospedados (Supabase, Neon, RDS) donde la cadena de certificados está firmada por una CA pública. Usa `require` para configuraciones autofirmadas o de desarrollo. Usa `disable` solo para Docker local.
+
+## Semánticas de DELETE de reemplazo por fuente
+
+Cuando el perfil activo marca un `documentField` como `isSourceKey: true`, la ingesta corre en dos sentencias SQL envueltas en una transacción:
+
+```sql
+BEGIN;
+DELETE FROM "corpus_chunks" WHERE "source_name" = 'civil-code';
+INSERT INTO "corpus_chunks" (...) VALUES (...), (...), ...;
+COMMIT;
+```
+
+El DELETE siempre corre primero dentro de la misma transacción. Si el INSERT falla, el DELETE también se revierte — sin escrituras parciales, sin ID de fuente huérfano.
+
+Esto es lo que hace que reingestar un documento actualizado sea idempotente: `DELETE` luego `INSERT` es equivalente a "reemplazar todas las filas para esta fuente". Si prefieres mantener versiones históricas, deja `isSourceKey` sin marcar en cada campo y las filas se acumulan.
+
+## Indexación para recuperación
+
+Chunker Studio no crea índices — esa es una preocupación de despliegue que depende de tus patrones de lectura. Dos opciones comunes:
+
+```sql
+-- HNSW: más lento de construir, más rápido + más preciso al consultar. Recomendado para la mayoría.
+CREATE INDEX ON corpus_chunks USING hnsw (embedding vector_cosine_ops);
+
+-- IVFFlat: más rápido de construir, ligeramente menos preciso. Bueno para corpus muy grandes.
+CREATE INDEX ON corpus_chunks USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);
+```
+
+Construye el índice después de tu ingesta inicial en bloque — construir sobre tabla vacía elige malos parámetros; construir durante ingesta ralentiza las escrituras.
+
+Para filtrado de metadatos (`WHERE source_name = ?`) añade un índice btree sobre la columna clave de fuente.

@@ -1,0 +1,38 @@
+---
+title: Chunker Studio
+description: Desktop tool for inspecting and tuning document chunking pipelines.
+template: splash
+hero:
+  tagline: A desktop workbench for tuning how your articles, contracts, and manuals get sliced into searchable chunks.
+  actions:
+    - text: Get started
+      link: getting-started/installation/
+      icon: right-arrow
+      variant: primary
+    - text: View on GitHub
+      link: https://github.com/DaveSalazar/chunker-studio
+      icon: external
+---
+
+import { Card, CardGrid } from "@astrojs/starlight/components";
+
+## What is Chunker Studio?
+
+Chunker Studio is a desktop application for previewing and refining the chunking step of a retrieval pipeline. Drop in a PDF, DOCX, TXT, or Markdown file, watch it parse, see the chunks the article-aware splitter produces, tune the settings, and write the result to a Postgres + pgvector corpus.
+
+## Where to start
+
+<CardGrid>
+  <Card title="Install" icon="rocket">
+    Download a release for macOS, Windows, or Linux and run it. See [Installation](/getting-started/installation/).
+  </Card>
+  <Card title="First document" icon="document">
+    Open a file, watch it parse + chunk, and walk through the workspace. See [First document](/getting-started/first-document/).
+  </Card>
+  <Card title="Tune the chunker" icon="setting">
+    The full settings reference, what each one does, and when to reach for it. See [Chunking settings](/chunking/settings/).
+  </Card>
+  <Card title="Ship to your corpus" icon="cloud-upload">
+    Configure a schema profile, point at a Postgres database, ingest. See [Two-phase flow](/ingestion/).
+  </Card>
+</CardGrid>

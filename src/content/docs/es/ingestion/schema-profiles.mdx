@@ -1,0 +1,93 @@
+---
+title: Perfiles de esquema
+description: Cómo un perfil mapea campos de chunk sobre tus columnas de Postgres.
+---
+
+Un perfil de esquema es un mapeo guardado entre la forma interna del chunk de Chunker Studio (text, embedding, article, heading) y una fila en tu tabla de Postgres. Los perfiles también fijan el proveedor de embeddings, el modelo y los campos a nivel de documento que el operador debe llenar antes de cada ingesta.
+
+## Anatomía de un perfil
+
+```ts
+{
+  id: "legal-references",
+  name: "Article-based references",
+  description: "...",
+  table: "corpus_chunks",
+  textColumn: "text",
+  embeddingColumn: "embedding",
+  articleColumn: "article",      // null cuando el esquema no rastrea artículos
+  headingColumn: "heading",      // null cuando el esquema no rastrea encabezados
+  documentFields: [...],
+  chunking: "articleAware",       // segmentador predeterminado para este perfil
+  embedding: {
+    providerId: "openai",
+    model: "text-embedding-3-small",
+    dimensions: 1536
+  },
+  builtIn: true                   // los perfiles incluidos pueden editarse pero no eliminarse
+}
+```
+
+## Campos requeridos
+
+`table`, `textColumn` y `embeddingColumn` son requeridos. El segmentador no ingestará sin ellos — no tendría dónde poner el texto o el vector.
+
+Todo lo demás (`articleColumn`, `headingColumn`, `documentFields`, el pin de embedding) es opcional. Un perfil mínimo que solo vuelque texto + vectores en una tabla de 2 columnas es válido.
+
+## Campos de documento
+
+Constantes por ingesta. Cada `DocumentField` se vuelve una columna en cada fila insertada por una ingesta dada:
+
+```ts
+{
+  key: "sourceName",
+  column: "source_name",
+  label: "Source name",
+  hint: "Stored as source_name. Existing rows for this name are replaced.",
+  kind: "text",          // o "select"
+  required: true,
+  isSourceKey: true,     // un campo por perfil puede llevar esta bandera
+  options: [...]         // para campos "select"
+}
+```
+
+El operador los llena vía el diálogo de **Ingesta** antes de la ejecución. El mismo valor va a cada fila de esa ingesta.
+
+`kind: "select"` renderiza un dropdown con las opciones que proveas. `kind: "text"` es un input de texto libre. `defaultValue` pre-llena el campo; `required` bloquea el botón de ingesta hasta que haya un valor.
+
+## La clave de fuente
+
+Como mucho un campo de documento por perfil puede llevar `isSourceKey: true`. Ese campo se vuelve la clave natural para semánticas de reemplazo por fuente durante la ingesta:
+
+> Antes de INSERTAR los nuevos chunks, elimina cada fila existente donde `<columna-clave-de-fuente> = <valor-suministrado-por-operador>`.
+
+Esto hace que reingestar una versión actualizada de un documento sea idempotente — no se acumulan filas duplicadas.
+
+Si ningún campo está marcado, no corre DELETE y las filas se acumulan para siempre. Esa es la forma correcta para corpus de auditoría solo-añadir; para corpus de recuperación casi siempre quieres una clave de fuente.
+
+## Perfiles incluidos
+
+Dos perfiles se distribuyen con la app:
+
+- **`legal-references`** — Segmentación por artículo contra `corpus_chunks(text, embedding, article, heading, source_name, source_type)`. `source_name` es la clave de fuente.
+- **`legal-templates`** — Segmentación por párrafo contra `template_chunks(text, embedding, heading, template_name, template_type)`. `template_name` es la clave de fuente.
+
+Ambos están marcados `builtIn: true` — puedes editar cualquier campo (renombrar columnas para que coincidan con tu esquema, ajustar las opciones de tipo de fuente), pero no puedes eliminarlos. Para empezar de cero, duplica uno y edita la copia.
+
+## Crear un nuevo perfil
+
+**Configurar → Esquemas → Nuevo perfil**. Un asistente te guía:
+
+1. **Identidad** — nombre, descripción.
+2. **Mapeo Postgres** — tabla, columnas de texto/embedding, columnas opcionales de artículo/encabezado.
+3. **Campos de documento** — añade tantos como necesites; marca como mucho uno como clave de fuente.
+4. **Predeterminado del segmentador** — por artículo o por párrafo.
+5. **Pin de embedding** — proveedor, modelo, dimensiones.
+
+Guarda. El perfil está disponible inmediatamente en el dropdown del diálogo de Ingesta.
+
+## Migrar entre perfiles
+
+Los perfiles son flexibles — no fuerzan que dos perfiles apunten a tablas distintas, columnas distintas o pines de embedding distintos. Así que puedes ingestar el mismo documento fuente bajo múltiples perfiles para poblar tablas distintas, o experimentar con dos modelos de embedding distintos lado a lado.
+
+Lo que no puedes hacer (todavía) es migrar filas existentes del layout de columnas de un perfil al de otro. Si cambias nombres de columna en un perfil después de ingestar, la siguiente ingesta escribirá a las nuevas columnas; las filas viejas se quedan donde estaban.

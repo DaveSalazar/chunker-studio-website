@@ -1,0 +1,57 @@
+---
+title: El pipeline de segmentación
+description: Cómo el texto analizado se convierte en una lista de chunks puntuados, filtrados y editables manualmente.
+---
+
+La segmentación ocurre en cinco etapas, en orden. La salida de cada etapa es la entrada de la siguiente — eso es lo que hace que el pipeline sea fácil de probar de forma aislada.
+
+```
+texto analizado
+   │
+   ▼
+1. Normalizar      (NFC, deshacer guiones, descartar ruido)
+2. Dividir         (por artículo O por párrafo)
+3. Puntuar         (conteos de tokens y caracteres, una sola pasada de tiktoken)
+4. Filtrar         (mín. caracteres, solo encabezado, ratio de letras)
+5. Persistir       (caché por textHash + settingsHash)
+```
+
+## 1. Normalizar
+
+El texto analizado se canonicaliza primero. El Unicode se normaliza a NFC, la división por guiones a través de saltos de línea se deshace (cuando está habilitada), y las líneas de ruido (pies de página, patrones URL comunes) se eliminan. La salida es sobre lo que opera el resto del pipeline. Ver [Normalización](/es/chunking/normalization/).
+
+## 2. Dividir
+
+El segmentador cuenta marcadores de artículo (`Art. N`, `Article N`, `Sec. N`, `§ N`). Si encuentra tres o más y `splitByArticle` está activo, usa [Segmentación por artículo](/es/chunking/article-aware/). En otro caso recurre a [División en modo párrafo](/es/chunking/paragraph-fallback/). La salida es una lista de `RawChunk`s — rangos de texto con offsets de inicio/fin, identificador de artículo opcional, encabezado opcional.
+
+## 3. Puntuar
+
+Una sola llamada en *batch* a `js-tiktoken` cuenta tokens para cada chunk en una sola pasada (más rápido que llamadas por chunk — el costo de inicialización de `tiktoken` domina). Cada chunk recibe:
+
+- `tokenCount` — conteo exacto de `cl100k_base` (coincide con `text-embedding-3-*` de OpenAI)
+- `charCount` — `text.length` después de recortar
+- `index` — posición en base 1
+
+## 4. Filtrar
+
+Tres reglas descartan ruido sin tocar el divisor:
+
+- **Mínimo de caracteres** — los chunks más cortos que `minChunkChars` después de recortar se descartan.
+- **Solo encabezado** — un chunk de una sola línea que coincide con el patrón de encabezado (`CAPÍTULO`, `CHAPTER`, etc.) sin cuerpo debajo se descarta. De lo contrario emitiríamos un chunk que es solo `"TÍTULO PRELIMINAR"` sin contenido.
+- **Ratio de letras** — los chunks donde las letras son menos del `letterRatio` por ciento del texto se descartan (filtra tablas de números, direcciones, listas de citas).
+
+## 5. Persistir
+
+La lista final de chunks se cachea en la base de datos SQLite local con clave `(textHash, settingsHash)`. Volver a ejecutar el segmentador con los mismos ajustes sobre el mismo texto regresa instantáneamente desde caché. Volver a ejecutar con ajustes diferentes es una entrada de caché diferente — la ejecución anterior no se desaloja.
+
+Las ediciones manuales hechas a chunks (arrastres de límite) se guardan en la misma fila pero marcadas con `manually_edited = 1`, así que una re-segmentación reemplaza las filas auto-generadas pero preserva tus ediciones. Ver [Caché de sesión](/es/storage/session-cache/).
+
+## Por qué este orden
+
+La normalización va primero porque las regex del divisor asumen texto canonicalizado — los acentos del español en forma NFD romperían `DISPOSICI[OÓ]N(?:ES)?`. El filtrado va al final porque el divisor no sabe sobre chunks vacíos solo-encabezado hasta que los produce. La puntuación se ubica entre división y filtrado para que los filtros puedan usar conteos de tokens sin re-tokenizar.
+
+## Invalidación de caché
+
+El hash de ajustes incluye solo los campos que afectan la salida del segmentador: `maxChunkTokens`, `minChunkChars`, `headingLookback`, `letterRatio`, `dehyphenate`, `splitByArticle`. Los campos solo-vista (`duplicateMinChars`, `dropDuplicates`) están deliberadamente excluidos para que cambiarlos no invalide la caché.
+
+Si cambias esos campos solo-vista, el panel de chunks se vuelve a renderizar pero el segmentador no se vuelve a ejecutar.

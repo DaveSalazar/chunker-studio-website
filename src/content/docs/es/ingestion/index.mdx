@@ -1,0 +1,79 @@
+---
+title: El flujo de ingesta en dos fases
+description: Embebe primero, escribe después — y cómo Chunker Studio reporta progreso entre medias.
+---
+
+La ingesta es el paso que empuja chunks puntuados y filtrados a tu corpus Postgres + pgvector. Corre en dos fases para que una factura parcial de embeddings nunca produzca una fila parcial de corpus.
+
+## Fase 1 — embedding
+
+El texto de cada chunk se envía al proveedor de embeddings configurado en batches de tamaño `BATCH_SIZE` (100 por defecto). El caso de uso:
+
+1. Carga la configuración activa (URL de base de datos, clave API, URL de ollama, lista de perfiles).
+2. Busca el perfil de esquema fijado por `IngestRequest.profileId`. Lanza si falta.
+3. Valida credenciales requeridas — los perfiles OpenAI necesitan `openaiApiKey`; los perfiles Ollama caen a `localhost:11434` si `ollamaUrl` no está configurado (un error de red emergerá claramente si no hay Ollama corriendo).
+4. Resuelve el proveedor vía el registro.
+5. Itera los chunks en rebanadas de tamaño 100, llamando `provider.embedBatch(slice, options)`.
+6. Verifica que los conteos de vectores coincidan con la longitud de entrada de cada batch — un *mismatch* lanza `Embedding count mismatch: expected N, got M`.
+
+Los callbacks de progreso disparan después de cada batch. El resumen rastrea `tokensSoFar` para que veas el costo en vivo conforme avanzas.
+
+## Fase 2 — escritura
+
+Después de que todos los chunks tienen vectores, el escritor toma el control. El perfil de esquema dicta qué columnas reciben qué campos:
+
+- Texto → `profile.textColumn`
+- Embedding → `profile.embeddingColumn` (codificado vía el helper `toSql` de `pgvector/pg`)
+- Artículo → `profile.articleColumn` si está configurado, si no se omite
+- Encabezado → `profile.headingColumn` si está configurado, si no se omite
+- Campos de documento (constantes por ingesta) → sus respectivas columnas
+
+Una sola transacción envuelve dos operaciones:
+
+1. **DELETE de reemplazo por fuente.** Si el perfil tiene un campo marcado `isSourceKey`, todas las filas existentes donde esa columna iguale el valor proporcionado por el operador se eliminan primero.
+2. **INSERT en bloque.** Todos los chunks aterrizan como filas.
+
+O todo se confirma o nada — un parpadeo de red a media escritura revierte el DELETE.
+
+## Callbacks de progreso
+
+El caso de uso toma un `ProgressCallback` y lo invoca en:
+
+- **`embedding`** — una vez por completion de batch, con `processed` avanzando en incrementos de 100 (o menos para el batch final).
+- **`writing`** — una vez cuando la fase 1 termina y el SQL está a punto de dispararse.
+- **`done`** — una vez cuando la transacción se confirma.
+
+La UI usa estos para manejar la barra de progreso y el estado por trabajo.
+
+## Semántica de reemplazo por fuente
+
+La lista `documentFields` del perfil puede marcar exactamente un campo con `isSourceKey: true`. La columna de ese campo se vuelve la clave natural para una estrategia "upsert por documento".
+
+Ejemplo: el perfil `legal-references` tiene `source_name` marcado como clave de fuente. Cuando ingestas "Código Civil v2" con `source_name: "civil-code"`, todas las filas existentes en el corpus con `source_name = 'civil-code'` se eliminan primero. Esto hace que reingestar un documento actualizado sea idempotente — sin filas duplicadas acumulándose.
+
+Si ningún campo está marcado, no corre ningún DELETE y las filas se acumulan. Útil cuando quieres historia inmutable (corpus de log de auditoría, cada versión preservada). Menos útil para recuperación donde quieres una-fuente-una-verdad.
+
+## Modos de fallo y recuperación
+
+- **La fase de embedding falla a media** — no han ocurrido escrituras a DB. Habrás pagado por los batches parciales que tuvieron éxito; el corpus no cambia. Reintenta toda la ingesta; los vectores cacheados no se reutilizan (todavía).
+- **La fase de escritura falla** — la transacción se revierte, incluyendo el DELETE upstream. El corpus vuelve a su estado pre-ingesta. Diagnostica el error SQL (columna faltante, *mismatch* de dim, violación de FK) y reintenta.
+- **La conexión cae entre fases** — el pool de DB se reconecta en el siguiente uso. La ingesta en curso falla con un error de conexión y la transacción aborta implícitamente.
+
+## Lo que te dice el IngestSummary
+
+Tras una ingesta exitosa, el resumen reporta:
+
+```ts
+{
+  jobId: "...",
+  profileId: "legal-references",
+  documentFieldValues: { source_name: "civil-code", source_type: "codigo" },
+  chunksEmbedded: 247,
+  chunksDeleted: 230,    // del DELETE de reemplazo por fuente
+  chunksInserted: 247,   // == chunksEmbedded en el camino feliz
+  promptTokens: 18432,
+  durationMs: 9214
+}
+```
+
+Úsalo para logs de ingesta, seguimiento de costos o manejar una UI de admin. El `durationMs` cubre ambas fases de extremo a extremo incluyendo el DELETE.

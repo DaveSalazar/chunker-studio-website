@@ -1,0 +1,57 @@
+---
+title: Normalization
+description: NFC unicode, dehyphenation, and noise-line removal — what each step does and why.
+---
+
+The normalizer prepares parsed text for splitting. It's idempotent: running it twice produces the same output as running it once. That property matters because the cached `normalizedText` is what gets persisted alongside the chunks.
+
+## Unicode NFC
+
+Every input is normalized to **NFC** (canonical decomposition, then canonical composition). This collapses accent variants into single code points so `ñ` always means the same byte sequence regardless of where the file came from.
+
+Without NFC, the article splitter's regex `DISPOSICI[OÓ]N(?:ES)?` would miss documents authored on systems that emit `Ó` as `O` + combining acute (NFD form). NFC gives the splitter a single canonical input to match against.
+
+NFC is always applied — there's no setting to disable it.
+
+## Dehyphenation
+
+PDFs frequently break long words across lines with a trailing hyphen:
+
+```
+La parte deman-
+dante alegó que…
+```
+
+When `dehyphenate: true` (the default), the regex `(\w)-\n([a-záéíóúüñ])` re-joins the word: `demandante`. The lower-case constraint on the second character avoids munging real sentence breaks like `the rule.\nNew rules apply.`
+
+Turn dehyphenation off if you're working with documents that intentionally use hyphenated layout (rare in legal documents, more common in poetry or typography demos).
+
+## Noise-line patterns
+
+A handful of regexes drop lines that match known noise patterns. These run line-by-line; only fully-matching lines are removed.
+
+| Pattern | Catches |
+| --- | --- |
+| `^(?:página\|pagina\|page)\s+\d+\s+(?:de\|of)\s+\d+$` | "Página 1 de 50" / "Page 1 of 50" |
+| `^\d{1,4}$` | Bare page numbers on their own line |
+| `^(?:www\.)?lexis(?:\.com)?(?:\.ec)?$` | Lexis URL footers |
+| `^(?:www\.)?derechoecuador\.com$` | Specific publisher footer |
+| `^registro\s+oficial\s+(?:n[°º]?\|#)?\s*\d+` | Ecuadorian gazette references |
+| `^[-_=]{5,}$` | Decorative separator lines (`====`, `----`) |
+
+The list is intentionally narrow — false positives would erase real content. Adding more patterns is a one-line change in `DefaultTextNormalizer`.
+
+## Whitespace collapsing
+
+After noise removal, two passes clean up:
+
+- **Trailing space before newline**: `[ \t]+\n` → `\n`. Stops trailing tabs from breaking heading detection (`CAPÍTULO I  \n` would otherwise not match `^CAPÍTULO`).
+- **Multi-blank collapse**: `\n{3,}` → `\n\n`. Three or more consecutive newlines collapse to a single blank line. The splitter's paragraph mode keys on blank-line boundaries, so excessive whitespace would break it.
+
+The whole result is then `.trim()`'d so leading/trailing blank lines don't show up as the first or last chunk.
+
+## Bilingual: Spanish and English
+
+The "Page X of Y" / "Página X de Y" pattern was extended to accept both forms in the same regex, so the same normalizer handles bilingual or mixed-language documents without configuration.
+
+The article-marker patterns (used by the splitter, not the normalizer) similarly handle both languages — see [Article-aware splitting](/chunking/article-aware/).

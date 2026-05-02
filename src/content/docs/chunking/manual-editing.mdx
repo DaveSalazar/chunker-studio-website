@@ -1,0 +1,62 @@
+---
+title: Manual chunk editing
+description: When automatic splitting gets a boundary wrong, drag it.
+---
+
+Even a well-tuned chunker will sometimes split where you'd rather it didn't, or merge where it should have split. Chunker Studio lets you grab the boundary between two adjacent chunks and drag it to the offset you want, and remembers your edit across re-chunks.
+
+## The boundary handle
+
+Between every pair of adjacent chunks in the right panel, a thin horizontal line. Hovering reveals a grip icon and the cursor changes to indicate the line is draggable.
+
+Boundaries between non-adjacent chunks (where there's a gap of un-chunked text) are not draggable — you can only redistribute text between two existing chunks, not absorb gaps. Gaps usually mean filtered content (heading-only, low letter ratio).
+
+## Drag interaction details
+
+While dragging:
+
+- The handle follows the pointer vertically through both chunks' visible text.
+- The chunks panel highlights the projected new split point in both the leaving and entering chunks.
+- The PDF preview (for PDFs) doesn't update during drag — only on release.
+
+On release, the new boundary is committed. Both chunks are re-rendered with their new text, char counts, token counts, and offsets.
+
+## Word-boundary snapping
+
+The dragged offset snaps to the nearest word boundary within a 32-character window. This means:
+
+- Dropping the handle "in the middle of a word" rounds to the word's start or end (whichever is closer).
+- Dropping in a long whitespace run snaps to the start of the next word.
+- If no word boundary is within the window, the drop point is honored as-is (rare; only happens in very long runs of non-word characters).
+
+The result: a manual edit always ends on a clean word boundary, never mid-word.
+
+## What gets persisted
+
+Both the left chunk and the right chunk are updated in the SQLite session cache, with `manually_edited = 1`. The persisted record includes:
+
+- `text` — the new chunk text
+- `char_count`, `token_count` — recomputed
+- `start_offset`, `end_offset` — the new offsets in the source
+
+The chunking run row's `accessed_at` is also bumped — useful for cache eviction policies later.
+
+## Re-chunk behavior
+
+When you change a chunker setting and the chunker re-runs, the existing cache row for the new settings hash (if any) is found, but Chunker Studio takes care to preserve manual edits across re-chunks at the **same** settings hash:
+
+1. Auto-generated chunks (`manually_edited = 0`) are deleted.
+2. The new chunker output is upserted with `WHERE manually_edited = 0` — so any existing manually-edited row at the same `chunk_index` is left untouched.
+3. New auto rows fill in the gaps.
+
+This means a manual edit at index 5 survives a `maxChunkTokens` change as long as the new chunker run also produces a chunk at index 5. If the indices shift (which is common when budgets change), the manual edit is orphaned at its original index — still visible in the panel, but possibly out of sync with the surrounding auto chunks.
+
+## Undo / revert
+
+There's no per-edit undo today. To revert a manually-edited chunk back to auto:
+
+1. Open the SQLite database directly (path in [Session cache](/storage/session-cache/)).
+2. Run `DELETE FROM chunks WHERE manually_edited = 1 AND text_hash = ? AND settings_hash = ?` for the run you want to reset.
+3. Re-trigger a chunk run by toggling any setting back-and-forth — the chunker re-fills the now-empty rows.
+
+A first-class "Reset edits" UI is on the roadmap.

@@ -1,0 +1,44 @@
+---
+title: Modo párrafo (alterno)
+description: Cómo el segmentador maneja documentos sin estructura por artículo.
+---
+
+Los documentos sin marcadores de artículo — escritos forenses, manuales, posts de blog, memos internos — caen al modo de segmentación basado en párrafos. Es el predeterminado conservador: nunca produce estructura incorrecta, solo estructura menos útil.
+
+## Cuándo se activa el modo alterno
+
+Dos caminos al modo párrafo:
+
+1. **Marcadores insuficientes** — el divisor de artículos encontró menos de 3 marcadores en el texto normalizado. El umbral evita tratar un documento con una o dos citas sueltas "Art. 5" como un texto numerado por artículos.
+2. **Anulación manual** — `splitByArticle: false` en ajustes. Útil cuando un documento sí tiene marcadores de artículo pero prefieres segmentar por párrafos (p. ej., un ensayo que cita una ley).
+
+## Cómo se detectan los párrafos
+
+Los párrafos son secuencias de líneas no vacías separadas por líneas en blanco. El detector divide en `\n\n+` y recorta cada bloque resultante. Los bloques vacíos se omiten.
+
+Esta es la definición más simple posible. Funciona porque el normalizador ya colapsó las secuencias multi-vacías a un solo `\n\n` y eliminó el espacio en blanco final, así que un salto de párrafo realmente corresponde a dos saltos de línea consecutivos en la entrada.
+
+## Aplicación del presupuesto de tokens
+
+Cada párrafo se convierte en un chunk candidato. Si un párrafo por sí solo excede `maxChunkTokens × 5` caracteres, se subdivide línea por línea hasta que cada sub-chunk encaje en el presupuesto. Las líneas se mantienen intactas — nunca se dividen a media línea.
+
+Si párrafos pequeños consecutivos juntos cabrían dentro del presupuesto, **no** se fusionan. Cada párrafo permanece como su propio chunk. Esto mantiene simple el mapeo chunk-a-fuente: cada chunk corresponde exactamente a un párrafo (o a un trozo de un párrafo), nunca a una fusión de varios.
+
+## Limitaciones frente a la segmentación por artículo
+
+En modo párrafo:
+
+- **`article`** es `null` en cada chunk. No hay identificador canónico que adjuntar.
+- **`heading`** es `null` en cada chunk. Las líneas de patrón de encabezado (`# Mi sección`, `INTRODUCCIÓN`) se convierten en texto en su propio párrafo, pero no se promueven a metadatos.
+- **Sin estructura de sub-artículo.** Las secciones largas no se subdividen en bordes lógicos (puntos por letra, sub-números) — solo en bordes de línea.
+
+Del lado de recuperación, esto significa que filtrar o agrupar por artículo/encabezado no es posible para chunks en modo párrafo. Si tu *downstream* lo necesita, o (a) reestructura la fuente para usar marcadores de artículo, o (b) post-procesa los chunks para adjuntar metadatos a posteriori.
+
+## Cuándo forzar el modo párrafo
+
+Pon `splitByArticle: false` cuando:
+
+- El documento cita números de artículo (`como se establece en el Artículo 5...`) pero no está él mismo estructurado por artículos. El divisor de artículos emitiría un chunk por cita, lo que rara vez es lo que quieres.
+- Quieres granularidad uniforme de chunks a través de un corpus donde algunos documentos están estructurados por artículos y otros no. El modo párrafo los trata idénticamente.
+
+Para todo lo demás, deja `splitByArticle: true`. El umbral de 3 marcadores ya protege contra falsos positivos.

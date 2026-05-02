@@ -1,0 +1,57 @@
+---
+title: Installation
+description: Download and install Chunker Studio on macOS, Windows, or Linux.
+---
+
+Chunker Studio ships as a desktop binary for macOS, Windows, and Linux. There's no cloud component — every parse, chunk, and edit runs locally; only the embedding API calls leave the machine, and only when you click **Ingest**.
+
+## Download
+
+The latest release is published on GitHub Releases:
+
+- [https://github.com/DaveSalazar/chunker-studio/releases](https://github.com/DaveSalazar/chunker-studio/releases)
+
+Pick the artifact for your platform:
+
+| Platform | File |
+| --- | --- |
+| macOS (Apple Silicon + Intel) | `Chunker-Studio-x.y.z.dmg` (universal binary) |
+| Windows | `chunker-studio-x.y.z-setup.exe` (NSIS installer) |
+| Linux | `Chunker-Studio-x.y.z.AppImage` or `chunker-studio_x.y.z_amd64.deb` |
+
+## macOS
+
+Open the `.dmg`, drag **Chunker Studio** into your Applications folder, then double-click to launch.
+
+The build is not yet notarized, so on first launch macOS Gatekeeper may show "Chunker Studio cannot be opened because the developer cannot be verified." To bypass: right-click the app icon, choose **Open**, then click **Open** in the dialog. macOS remembers the exception going forward.
+
+## Windows
+
+Run `chunker-studio-x.y.z-setup.exe`. The NSIS installer lets you choose the install directory and creates a Start Menu shortcut.
+
+SmartScreen may flag the executable on first run because the installer isn't yet code-signed. Click **More info → Run anyway** to proceed.
+
+## Linux
+
+**AppImage** (portable, works on any glibc-2.34+ distro):
+
+```bash
+chmod +x Chunker-Studio-x.y.z.AppImage
+./Chunker-Studio-x.y.z.AppImage
+```
+
+**Debian/Ubuntu** (`.deb`):
+
+```bash
+sudo dpkg -i chunker-studio_x.y.z_amd64.deb
+```
+
+The `.deb` adds a desktop entry under **Development**.
+
+## Verifying the install
+
+Launch the app. The window opens with an empty workspace and the Chunker Studio logo + version in the top-left. If the version matches what you downloaded, you're set.
+
+## Updating
+
+Future versions are published to the same Releases page. Download the new artifact and re-install over the old one — your session cache (parsed documents, chunking runs, manual edits) and your saved configuration (API keys, schema profiles, database URL) are kept across updates.

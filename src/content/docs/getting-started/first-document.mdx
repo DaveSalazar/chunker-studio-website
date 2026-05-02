@@ -1,0 +1,55 @@
+---
+title: Your first document
+description: Open a file, watch it parse and chunk, and inspect the result.
+---
+
+End-to-end walkthrough: from "I just installed this" to "I can see my chunks." Takes about two minutes if you have a sample PDF handy.
+
+## Open a document
+
+Three ways to load a file:
+
+- **Drag-and-drop** any supported file (`.pdf`, `.docx`, `.doc`, `.txt`, `.md`) onto the workspace.
+- **File → Open** and pick one or more files.
+- **File → Open Folder** to walk a directory tree and tab-open every supported document inside it.
+
+Each opened file becomes a tab. Switching tabs is instant — Chunker Studio keeps each document's state hot across the lifetime of the window.
+
+## Watch the parse + chunk run
+
+When a tab activates, Chunker Studio runs two steps in sequence:
+
+1. **Parse** — extract text from the file. PDFs go through `pdfjs-dist` in a worker thread; DOCX through `mammoth`; TXT and MD pass through unchanged. The first parse of a file is cached locally, so reopening the same file later is instantaneous.
+2. **Chunk** — normalize the text, split it (article-aware or paragraph), score each chunk, and filter the noise. The chunk list appears in the right panel.
+
+Both steps display progress in the tab. If the file is a scanned PDF (no extractable text layer), Chunker Studio surfaces a "Format not supported" state instead of running the chunker on empty text.
+
+## Read the chunks panel
+
+Each row in the chunks panel shows:
+
+- **Index** — 1-based position in the document.
+- **Article** — the bare article number (e.g. `1`, `140.1`) when article-aware splitting was used; blank otherwise.
+- **Heading** — the most recent section heading (e.g. `CHAPTER I`, `TÍTULO PRELIMINAR`) when found within the lookback window.
+- **Token count** — exact tiktoken count under `cl100k_base` (the encoding used by OpenAI's `text-embedding-3-*` models).
+- **Char count** — `text.length`.
+
+Click a chunk to highlight its source span in the document panel. For PDFs, the preview also jumps to the page that span lives on.
+
+## Adjust a setting and re-chunk
+
+Open the **Settings** drawer. Drag `maxChunkTokens` from `500` to `200`. The chunks panel refreshes immediately — long articles are now subdivided. The token-count column updates accordingly.
+
+The new run is cached under a different settings hash, so flipping back to `500` is also instant.
+
+## What just happened
+
+You exercised the full chunking pipeline:
+
+```
+file bytes → ParsedDocument → normalized text → split → scored → filtered → cached
+```
+
+The cache key for the parse step is the file's SHA-256 hash. The cache key for the chunking step is `(text_hash, settings_hash)` — same text + same settings always returns the same chunks. Manual edits you make later are persisted under the same key and survive re-chunks.
+
+Next: skim [Interface tour](/getting-started/interface-tour/) for the rest of the workspace, then jump into [Chunking settings](/chunking/settings/) to learn what each knob does.

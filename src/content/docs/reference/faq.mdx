@@ -1,0 +1,90 @@
+---
+title: FAQ
+description: Answers to common questions about how Chunker Studio behaves.
+---
+
+## Why is my document using paragraph mode instead of article-aware?
+
+The article-aware path needs **at least 3** article markers anchored to start of line. Below that threshold, the chunker treats stray "Art. 5" mentions as citations rather than article boundaries and falls back to paragraph mode.
+
+Check that your document has `Art. N`, `Article N`, `Sec. N`, `Section N`, or `§ N` at the start of separate lines for each article. Mid-paragraph occurrences don't count. See [Article-aware splitting](/chunking/article-aware/) for the exact pattern.
+
+If `splitByArticle` is `false`, the chunker is in forced-paragraph mode regardless of marker count. Flip it back on.
+
+## Why are some chunks missing from the panel?
+
+Three filters run after the splitter and drop chunks that don't pass:
+
+- **`minChunkChars`** — chunks shorter than this are dropped after trimming.
+- **Heading-only filter** — single-line chunks that match the heading pattern with no body underneath are dropped.
+- **`letterRatio`** — chunks where letters make up less than this percentage are dropped (numeric tables, citation lists, etc.).
+
+If a chunk you expected isn't appearing, lower `minChunkChars` or `letterRatio` and re-run. See [Chunking settings](/chunking/settings/).
+
+## Why do my chunk counts differ between runs?
+
+Two settings affect cache invalidation and trigger a full re-chunk: `splitByArticle`, `maxChunkTokens`, `minChunkChars`, `headingLookback`, `letterRatio`, `dehyphenate`. Changing any of them produces a new chunk list under a new cache key.
+
+Two view-only settings don't invalidate the cache: `duplicateMinChars`, `dropDuplicates`. Toggling these changes what shows in the panel without re-running the chunker, so chunk *counts* shown can drop when duplicates are hidden — but the underlying run still has the original count.
+
+## Why is the same document re-parsing on every launch?
+
+It shouldn't. The parse cache is keyed on the SHA-256 hash of the file's bytes. If a document re-parses on every launch, possible causes:
+
+- The file is being modified between launches (timestamp changes alone don't matter; byte changes do).
+- The session database was deleted or corrupted. Check `session.db` exists at the [path for your platform](/storage/session-cache/).
+- A PDF was originally parsed under v2 of the schema (no `page_offsets_json`); to get page-jump-on-click, re-parse it after upgrading. The chunker and embedding cache still hit even when page offsets are missing.
+
+## Why is OpenAI returning a "dimension mismatch" error?
+
+The schema profile's pinned `dimensions` value disagrees with what the model returned. Causes:
+
+- The profile's `dimensions` is set to a value the model doesn't support (e.g., 4096 against `text-embedding-3-small` which caps at 1536).
+- The model was changed in the profile but `dimensions` wasn't updated.
+- An older Ollama model is being probed against a stored profile dimension from a different model.
+
+Open **Configure → Schemas → [your profile] → Embedding** and either re-probe (Ollama) or set the dimension to a value the model supports (OpenAI: 1536 or 3072 for `text-embedding-3-*`).
+
+## Why is Ollama much slower than OpenAI?
+
+Ollama's `/api/embeddings` endpoint takes **one prompt per HTTP call**, not a batch. OpenAI takes 100 chunks per call. Even with Chunker Studio's 4-way concurrency on Ollama, you're issuing 25× more HTTP round-trips for the same workload.
+
+Local models also run on your CPU/GPU instead of OpenAI's TPU pools — even with no network latency, the inference itself is slower.
+
+For high-throughput ingest, OpenAI is faster and (with `text-embedding-3-small`) often cheaper than the electricity to run a similar-quality local model.
+
+## Where does Chunker Studio store my API keys?
+
+Encrypted at rest via Electron's `safeStorage` API. The encryption backend is OS-specific:
+
+- **macOS** — Keychain
+- **Windows** — DPAPI
+- **Linux** — `libsecret` (gnome-keyring or kwallet)
+
+The encrypted blob lives in the app's config file. The plaintext key is never written to disk. Decryption is gated by your OS user session.
+
+## Can I run Chunker Studio against a remote Postgres?
+
+Yes. Set the database URL to a `postgres://...` connection string pointing at your remote host. Use `?sslmode=verify-full` for hosted providers (Supabase, Neon, RDS). See [pgvector corpus → SSL modes](/storage/pgvector-corpus/).
+
+The pgvector extension must be installed on the remote database. Most hosted Postgres providers support it via `CREATE EXTENSION vector;` — check your provider's docs.
+
+## Does Chunker Studio support languages other than Spanish and English?
+
+Bilingual Spanish + English is built in for the article splitter and the heading detector. Other languages aren't supported in the article-aware path — those documents fall through to paragraph mode (which is language-agnostic, since it just splits on blank lines).
+
+The embedding providers, on the other hand, are model-dependent: `text-embedding-3-*` and `mxbai-embed-large` are multilingual. Paragraph chunking + a multilingual embedding model gets you decent retrieval on any language.
+
+To add another language to the article path, the two regex constants in `articleSplitter.ts` (`ARTICLE_PATTERN` and `HEADING_PATTERN`) need to be extended with the relevant words. The plumbing is the same — only the lexicon changes.
+
+## How do I reset to defaults?
+
+There's no in-app reset. To start fresh:
+
+1. Quit Chunker Studio.
+2. Delete the app's `userData` directory (path varies — see [Session cache](/storage/session-cache/) for the OS-specific path).
+3. Relaunch.
+
+This clears the session cache, all schema profiles, both API keys, and the database URL. Built-in profiles re-seed on first launch.
+
+To reset only chunker settings without nuking everything else, change each setting back to its default value listed in [Settings glossary](/reference/settings-glossary/).

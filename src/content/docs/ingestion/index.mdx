@@ -1,0 +1,79 @@
+---
+title: The two-phase ingestion flow
+description: Embed first, write second — and how Chunker Studio reports progress in between.
+---
+
+Ingestion is the step that pushes scored, filtered chunks into your Postgres + pgvector corpus. It runs in two phases so a partial embedding bill never produces a partial corpus row.
+
+## Phase 1 — embedding
+
+Every chunk's text is sent to the configured embedding provider in `BATCH_SIZE`-sized batches (100 by default). The use-case:
+
+1. Loads the active config (database URL, API key, ollama URL, profile list).
+2. Looks up the schema profile pinned by `IngestRequest.profileId`. Throws if missing.
+3. Validates required credentials — OpenAI profiles need `openaiApiKey`; Ollama profiles fall back to `localhost:11434` if `ollamaUrl` is unset (a network error will surface clearly if no Ollama is running).
+4. Resolves the provider via the registry.
+5. Iterates the chunks in 100-sized slices, calling `provider.embedBatch(slice, options)`.
+6. Verifies vector counts match each batch's input length — a mismatch throws `Embedding count mismatch: expected N, got M`.
+
+Progress callbacks fire after every batch. The summary tracks `tokensSoFar` so you see live cost as you go.
+
+## Phase 2 — writing
+
+After all chunks have vectors, the writer takes over. The schema profile dictates which columns receive which fields:
+
+- Text → `profile.textColumn`
+- Embedding → `profile.embeddingColumn` (encoded via `pgvector/pg`'s `toSql` helper)
+- Article → `profile.articleColumn` if set, else omitted
+- Heading → `profile.headingColumn` if set, else omitted
+- Document fields (per-ingest constants) → their respective columns
+
+A single transaction wraps two operations:
+
+1. **Replace-by-source DELETE.** If the profile has a field flagged `isSourceKey`, all existing rows where that column equals the operator-supplied value are deleted first.
+2. **Bulk INSERT.** All chunks land as rows.
+
+Either everything commits or nothing does — a network blip mid-write rolls back the DELETE.
+
+## Progress callbacks
+
+The use-case takes a `ProgressCallback` and invokes it on:
+
+- **`embedding`** — once per batch completion, with `processed` advancing in increments of 100 (or less for the final batch).
+- **`writing`** — once when phase 1 finishes and the SQL is about to fire.
+- **`done`** — once when the transaction commits.
+
+The UI uses these to drive the progress bar and the per-job status.
+
+## Replace-by-source semantics
+
+The profile's `documentFields` list can mark exactly one field with `isSourceKey: true`. That field's column becomes the natural key for an "upsert by document" strategy.
+
+Example: the `legal-references` profile has `source_name` flagged as the source key. When you ingest "Civil Code v2" with `source_name: "civil-code"`, all existing rows in the corpus with `source_name = 'civil-code'` are deleted first. This makes re-ingesting an updated document idempotent — no duplicate rows piling up.
+
+If no field is flagged, no DELETE runs and rows accumulate. Useful when you want immutable history (audit log corpus, every version preserved). Less useful for retrieval where you want one-source-one-truth.
+
+## Failure modes and recovery
+
+- **Embed phase fails midway** — no DB writes have happened. You'll have paid for the partial batches that succeeded; the corpus is unchanged. Retry the whole ingest; cached vectors aren't reused (yet).
+- **Write phase fails** — the transaction rolls back, including the upstream DELETE. The corpus is back to its pre-ingest state. Diagnose the SQL error (column missing, dim mismatch, FK violation) and retry.
+- **Connection drops between phases** — the DB pool reconnects on next use. The in-progress ingest fails with a connection error and the transaction implicitly aborts.
+
+## What the IngestSummary tells you
+
+After a successful ingest, the summary reports:
+
+```ts
+{
+  jobId: "...",
+  profileId: "legal-references",
+  documentFieldValues: { source_name: "civil-code", source_type: "codigo" },
+  chunksEmbedded: 247,
+  chunksDeleted: 230,    // from the replace-by-source DELETE
+  chunksInserted: 247,   // == chunksEmbedded for the happy path
+  promptTokens: 18432,
+  durationMs: 9214
+}
+```
+
+Use it for ingest logs, cost tracking, or driving an admin UI. The `durationMs` covers both phases end-to-end including the DELETE.

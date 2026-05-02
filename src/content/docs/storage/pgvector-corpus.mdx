@@ -1,0 +1,99 @@
+---
+title: The pgvector corpus
+description: How chunks land in Postgres, and what the SQL looks like.
+---
+
+The corpus is wherever your application reads from — a Postgres database with the [pgvector](https://github.com/pgvector/pgvector) extension installed. Chunker Studio doesn't own the schema; you point it at a table you've already created, and the schema profile tells it which columns to write.
+
+## Required Postgres setup
+
+Once per database:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS vector;
+```
+
+Then create the table you want chunks written to. The columns must include whatever the schema profile names — at minimum a text column and a `vector(N)` column where `N` matches the profile's pinned `dimensions`:
+
+```sql
+CREATE TABLE corpus_chunks (
+  id           bigserial PRIMARY KEY,
+  text         text NOT NULL,
+  embedding    vector(1536) NOT NULL,
+  article      text,
+  heading      text,
+  source_name  text NOT NULL,
+  source_type  text NOT NULL,
+  ingested_at  timestamptz NOT NULL DEFAULT now()
+);
+```
+
+`id` and `ingested_at` aren't written by Chunker Studio — they're populated by `bigserial` and `DEFAULT now()` respectively. The profile only references the columns it needs to write.
+
+## The row layout
+
+The ingest writer issues one INSERT per ingest run, with rows shaped according to the active profile:
+
+```sql
+INSERT INTO "corpus_chunks" ("source_name", "source_type", "article", "heading", "text", "embedding")
+VALUES ($1, $2, $3, $4, $5, $6::vector), (...), ...
+```
+
+Per-document constants (the document fields) are repeated on every row — same `source_name` and `source_type` for every chunk in this ingest. Per-chunk fields (`article`, `heading`, `text`, `embedding`) vary row-by-row.
+
+Embeddings are encoded via pgvector's `toSql` helper into the `[1.0,2.0,3.0]` literal format, then cast to `vector` server-side.
+
+## Identifier quoting
+
+Every column and table identifier from the profile is double-quoted before going into SQL. The quoting routine doubles embedded `"` characters per Postgres convention:
+
+```ts
+quoteIdent("weird\"name")  // → "\"weird\"\"name\""
+quoteIdent("public.foo")   // → "\"public.foo\"" — dot is NOT a separator
+```
+
+This treats the profile's column names as untrusted input — operators can name columns anything, including SQL keywords like `"order"`, and the quoting handles them safely. The editor restricts column names to single unqualified identifiers, so schema-qualified names (`public.corpus_chunks`) aren't supported at the profile level.
+
+## SSL modes
+
+The connection string's `sslmode` query parameter controls TLS. Chunker Studio reads it and configures `node-postgres` accordingly:
+
+| sslmode | rejectUnauthorized |
+| --- | --- |
+| (absent) | `false` (no TLS) |
+| `disable` / `prefer` | `false` (no TLS) |
+| `require` / `verify-ca` | `false` (TLS without cert verification — encrypts the wire but doesn't verify the cert chain) |
+| `verify-full` / `ssl=true` / `ssl=1` | `true` (full verification — recommended for production) |
+
+Use `verify-full` for hosted Postgres providers (Supabase, Neon, RDS) where the cert chain is signed by a public CA. Use `require` for self-signed or development setups. Use `disable` only for local Docker.
+
+## Replace-by-source DELETE semantics
+
+When the active profile flags a `documentField` as `isSourceKey: true`, ingestion runs in two SQL statements wrapped in a transaction:
+
+```sql
+BEGIN;
+DELETE FROM "corpus_chunks" WHERE "source_name" = 'civil-code';
+INSERT INTO "corpus_chunks" (...) VALUES (...), (...), ...;
+COMMIT;
+```
+
+The DELETE always runs first within the same transaction. If the INSERT fails, the DELETE rolls back too — no partial writes, no orphaned source ID.
+
+This is what makes re-ingesting an updated document idempotent: `DELETE` then `INSERT` is equivalent to "replace all rows for this source." If you'd rather keep historical versions, leave `isSourceKey` unset on every field and rows accumulate.
+
+## Indexing for retrieval
+
+Chunker Studio doesn't create indices — that's a deployment concern that depends on your read patterns. Two common choices:
+
+```sql
+-- HNSW: slower to build, faster + more accurate at query time. Recommended for most.
+CREATE INDEX ON corpus_chunks USING hnsw (embedding vector_cosine_ops);
+
+-- IVFFlat: faster to build, slightly less accurate. Good for very large corpora.
+CREATE INDEX ON corpus_chunks USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);
+```
+
+Build the index after your initial bulk ingest — building on an empty table picks bad parameters; building during ingest slows the writes.
+
+For metadata filtering (`WHERE source_name = ?`) add a btree index on the source-key column.

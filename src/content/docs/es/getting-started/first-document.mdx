@@ -1,0 +1,55 @@
+---
+title: Tu primer documento
+description: Abre un archivo, observa cómo se analiza y segmenta, e inspecciona el resultado.
+---
+
+Recorrido de extremo a extremo: desde "acabo de instalar esto" hasta "puedo ver mis chunks." Toma unos dos minutos si tienes un PDF de muestra a mano.
+
+## Abrir un documento
+
+Tres formas de cargar un archivo:
+
+- **Arrastrar y soltar** cualquier archivo soportado (`.pdf`, `.docx`, `.doc`, `.txt`, `.md`) sobre el área de trabajo.
+- **Archivo → Abrir** y elige uno o más archivos.
+- **Archivo → Abrir Carpeta** para recorrer un árbol de directorios y abrir en pestañas todos los documentos soportados que contenga.
+
+Cada archivo abierto se convierte en una pestaña. Cambiar entre pestañas es instantáneo — Chunker Studio mantiene el estado de cada documento en memoria mientras la ventana esté abierta.
+
+## Observar la ejecución de análisis y segmentación
+
+Cuando una pestaña se activa, Chunker Studio ejecuta dos pasos en secuencia:
+
+1. **Analizar** — extraer texto del archivo. Los PDF pasan por `pdfjs-dist` en un hilo *worker*; los DOCX por `mammoth`; los TXT y MD pasan sin cambios. El primer análisis de un archivo se cachea localmente, así que reabrirlo después es instantáneo.
+2. **Segmentar** — normalizar el texto, dividirlo (por artículo o por párrafo), puntuar cada chunk y filtrar el ruido. La lista de chunks aparece en el panel derecho.
+
+Ambos pasos muestran progreso en la pestaña. Si el archivo es un PDF escaneado (sin capa de texto extraíble), Chunker Studio muestra un estado "Formato no soportado" en lugar de ejecutar el segmentador sobre espacios en blanco.
+
+## Leer el panel de chunks
+
+Cada fila del panel de chunks muestra:
+
+- **Índice** — posición de base 1 en el documento.
+- **Artículo** — el número de artículo desnudo (p. ej. `1`, `140.1`) cuando se usó segmentación por artículo; en blanco si no.
+- **Encabezado** — el encabezado de sección más reciente (p. ej. `CAPÍTULO I`, `TÍTULO PRELIMINAR`) cuando se encuentra dentro de la ventana de búsqueda.
+- **Cantidad de tokens** — conteo exacto de tiktoken bajo `cl100k_base` (la codificación que usan los modelos `text-embedding-3-*` de OpenAI).
+- **Cantidad de caracteres** — `text.length`.
+
+Haz clic en un chunk para resaltar su rango fuente en el panel del documento. Para PDFs, la vista previa también salta a la página donde vive ese rango.
+
+## Ajustar un parámetro y volver a segmentar
+
+Abre el cajón de **Ajustes**. Arrastra `maxChunkTokens` de `500` a `200`. El panel de chunks se refresca de inmediato — los artículos largos ahora se subdividen. La columna de tokens se actualiza en consecuencia.
+
+La nueva ejecución se cachea bajo un hash de ajustes diferente, así que volver a `500` también es instantáneo.
+
+## Lo que acaba de pasar
+
+Ejecutaste el pipeline completo de segmentación:
+
+```
+bytes del archivo → ParsedDocument → texto normalizado → división → puntuación → filtrado → caché
+```
+
+La clave de caché del análisis es el hash SHA-256 del archivo. La clave de caché del paso de segmentación es `(text_hash, settings_hash)` — mismo texto + mismos ajustes siempre devuelve los mismos chunks. Las ediciones manuales que hagas después se persisten bajo la misma clave y sobreviven a re-segmentaciones.
+
+Siguiente: revisa [Recorrido por la interfaz](/es/getting-started/interface-tour/) para el resto del área de trabajo, luego salta a [Ajustes de segmentación](/es/chunking/settings/) para aprender qué hace cada parámetro.

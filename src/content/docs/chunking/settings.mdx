@@ -1,0 +1,74 @@
+---
+title: Chunking settings
+description: Every chunking knob, what it does, and when to reach for it.
+---
+
+Each setting affects either the splitter or one of the post-filters. The settings panel groups them by stage; this page lists them in the same order, with the trade-offs spelled out.
+
+## Splitting
+
+### `splitByArticle`
+
+Toggle between article-aware splitting (default) and paragraph fallback. When `true`, the chunker uses article-aware mode if at least 3 article markers are found; otherwise it always falls back to paragraphs. When `false`, the chunker forces paragraph mode regardless of marker count.
+
+**When to flip off:** when you're chunking a corpus where some documents cite article numbers without being article-structured (essays that reference laws), or when you want uniform paragraph-shaped chunks across mixed source types.
+
+### `maxChunkTokens`
+
+Soft ceiling on chunk length, measured in `cl100k_base` tokens. Maps internally to a character budget of `maxChunkTokens × 5` (one token ≈ 4 characters on average; the extra 25% slack absorbs tokenizer disagreement).
+
+In article-aware mode, an article that exceeds the budget is subdivided at lettered-point boundaries (preferred) or at line boundaries. In paragraph mode, paragraphs that exceed the budget are subdivided line-by-line.
+
+**When to lower:** when your downstream embedding model has a tight context (e.g. some local models cap at 512). When you want very fine-grained retrieval. **When to raise:** when articles are long but you want each chunk to retain full context.
+
+### `headingLookback`
+
+Number of characters the article-aware splitter scans backwards from each article boundary, looking for the most recent section heading (`CHAPTER`, `CAPÍTULO`, etc.).
+
+**When to raise:** documents with long articles between widely-spaced headings. **When to lower:** documents with very dense heading hierarchy where the wrong heading might attach.
+
+### `dehyphenate`
+
+Re-join words split across line breaks by a trailing hyphen — common in PDFs. When `true` (default), the normalizer rewrites `deman-\ndante` → `demandante`.
+
+**When to flip off:** when working with documents that intentionally hyphenate (poetry, typography), or when you've noticed the regex is munging real sentence boundaries (rare; the lower-case constraint on the second character usually prevents this).
+
+## Filtering
+
+### `minChunkChars`
+
+Minimum chunk length, in characters, after trimming. Chunks shorter than this are dropped.
+
+Catches stray short fragments — table-of-contents entries, page numbers that escaped normalization, single-line headings without bodies.
+
+**Default 20:** drops anything trivially short. **Raise to 80–150:** for retrieval pipelines that want substantive chunks. **Don't raise above your shortest meaningful article** or you'll lose real content.
+
+### `letterRatio`
+
+Minimum percentage of letter characters (`\p{L}`, includes Spanish accents and ñ) in a chunk. Chunks below this threshold are dropped.
+
+Filters out tables of numbers, citation lists, addresses — anything where alphabetic content is sparse.
+
+**Default 40:** drops chunks that are >60% non-letter (numbers, punctuation, whitespace). **Lower to 20:** when your documents have legitimate numeric content (tables, formulas) you want to preserve. **Raise to 60+:** for very prose-heavy retrieval.
+
+## View-only (cache-safe)
+
+These settings don't affect the chunker's output — they control how the chunks panel displays results. Toggling them doesn't invalidate the chunk cache.
+
+### `duplicateMinChars`
+
+Minimum chunk length before the duplicate-detector runs. Below this length, all chunks are considered unique (since short text often duplicates innocuously — common phrases, boilerplate).
+
+**Default 60:** ignore duplicates among short chunks. **Set to 0:** disable duplicate detection entirely.
+
+### `dropDuplicates`
+
+When `true` (and `duplicateMinChars > 0`), duplicate chunks are hidden from the panel and excluded from the ingest payload. Only the first occurrence of each duplicate group survives.
+
+**When to flip on:** ingesting boilerplate-heavy documents (contracts with repeated clauses) where you don't want the corpus polluted with duplicate vectors.
+
+## Settings hash and the chunk cache
+
+The chunker's cache key is `(textHash, settingsHash)` where `settingsHash` is computed only from the chunker-output-affecting fields above (`splitByArticle`, `maxChunkTokens`, `headingLookback`, `dehyphenate`, `minChunkChars`, `letterRatio`).
+
+`duplicateMinChars` and `dropDuplicates` are excluded from the hash. Toggling them re-renders the panel but doesn't re-run the chunker — that's why they're labeled "view-only."

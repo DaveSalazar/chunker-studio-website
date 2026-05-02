@@ -1,0 +1,68 @@
+---
+title: Proveedor OpenAI
+description: Configurando OpenAI como backend de embeddings.
+---
+
+El proveedor OpenAI golpea `POST https://api.openai.com/v1/embeddings`. Soporta cualquier modelo `text-embedding-*` al que tenga acceso tu cuenta.
+
+## Modelos soportados
+
+| Modelo | Dimensiones predeterminadas | Notas |
+| --- | --- | --- |
+| `text-embedding-3-small` | 1536 | Predeterminado recomendado. Mejor calidad por dólar. |
+| `text-embedding-3-large` | 3072 | Calidad más alta. Úsalo cuando la precisión de recuperación importe más que el costo. |
+| `text-embedding-ada-002` | 1536 | Legado. Aún soportado; sin razón para elegirlo en trabajo nuevo. |
+
+Ambos modelos `text-embedding-3-*` aceptan un parámetro `dimensions` para truncar la salida a un valor menor. Chunker Studio pasa el `dimensions` fijado del perfil para que puedas ingestar a, digamos, 768 dims y ahorrar almacenamiento de corpus.
+
+## Configurar la clave API
+
+Abre **Configurar → Embeddings → OpenAI**. Pega tu clave secreta (comienza con `sk-`) y haz clic en **Guardar**. La clave se valida emitiendo una petición mínima a `/v1/models` — si la respuesta es 200, la clave es aceptada.
+
+Puedes cambiar la clave en cualquier momento. La nueva clave se usa de inmediato para la siguiente ingesta.
+
+## Dónde se almacena la clave
+
+La clave se cifra en reposo usando la API `safeStorage` de Electron:
+
+- **macOS** — Llavero (Keychain)
+- **Windows** — DPAPI (Data Protection API)
+- **Linux** — `libsecret` (gnome-keyring o kwallet, lo que provea la sesión de escritorio)
+
+El blob cifrado vive en tu archivo de configuración junto al resto de la config de la app. La clave en texto plano nunca se escribe a disco. El descifrado está restringido por tu sesión de usuario del SO — otra cuenta de usuario en la misma máquina no puede leer tu clave.
+
+## Límites por batch
+
+`embedBatch` acepta hasta **100 chunks por llamada** (definido por `BATCH_SIZE`). El caso de uso de ingesta divide tu lista de chunks en batches de tamaño 100 y llama al proveedor secuencialmente. Un documento de 1000 chunks = 10 llamadas API secuenciales.
+
+El límite real de OpenAI es 2048 por petición, pero los batches más pequeños se recuperan más rápido de fallos transitorios y mantienen la barra de progreso moviéndose.
+
+## Estimación de costos
+
+El panel de ajustes muestra una previsualización de costo en vivo basada en:
+
+- El número de chunks en la ejecución actual
+- El total de tokens (suma de `tokenCount` a través de los chunks)
+- La tasa publicada de OpenAI por 1M tokens para el modelo fijado
+
+La estimación es aproximada — la facturación real redondea tokens ligeramente diferente, así que espera ~1% de deriva entre la previsualización y tu factura mensual.
+
+## Respuestas de error
+
+El proveedor lanza en cada respuesta no-2xx, incluyendo el cuerpo verbatim:
+
+```
+OpenAI returned 401: { "error": { "message": "Incorrect API key provided", ... } }
+OpenAI returned 429: { "error": { "message": "You exceeded your current quota", ... } }
+OpenAI returned 400: dimensions not supported for model X
+```
+
+Un `429` es tu señal para frenar o recargar tu cuenta; la app no reintenta automáticamente. Un `401` significa que tu clave es incorrecta o fue revocada.
+
+Para *mismatches* de dimensión (servidor retornó un vector con longitud incorrecta), el error se genera del lado cliente:
+
+```
+OpenAI returned an embedding with 1024 dims; profile expects 1536
+```
+
+Esto usualmente significa que el valor `dimensions` del perfil discrepa con los predeterminados del modelo. Actualiza el perfil para que coincida.

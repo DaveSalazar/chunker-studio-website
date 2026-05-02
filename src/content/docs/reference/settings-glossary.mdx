@@ -1,0 +1,45 @@
+---
+title: Settings glossary
+description: One-line definitions of every chunking setting, in alphabetical order.
+---
+
+Quick lookup for every knob in the settings panel. Each row links to the deeper explanation in [Chunking settings](/chunking/settings/).
+
+| Setting | Type | Default | Affects cache | Description |
+| --- | --- | --- | --- | --- |
+| `dehyphenate` | boolean | `true` | yes | Re-join words split across lines by a trailing hyphen. |
+| `dropDuplicates` | boolean | `false` | no | Hide duplicate chunks in the panel and exclude them from ingest. |
+| `duplicateMinChars` | number | `60` | no | Minimum chunk length before duplicate detection runs. `0` disables it. |
+| `headingLookback` | number | `600` | yes | Characters to scan back for the parent section heading. |
+| `letterRatio` | number | `40` | yes | Minimum percentage of letter characters; chunks below this are dropped as noise. |
+| `maxChunkTokens` | number | `500` | yes | Soft ceiling for chunk length, enforced before subdividing long articles. |
+| `minChunkChars` | number | `20` | yes | Drop chunks shorter than this. Useful to filter heading-only fragments. |
+| `splitByArticle` | boolean | `true` | yes | When `false`, force the paragraph fallback even on documents with article markers. |
+
+## Cache-affecting vs view-only
+
+The "Affects cache" column matters for chunker re-runs:
+
+- **Yes** — changing this setting computes a new `settingsHash` and re-runs the chunker. The previous run isn't evicted; flipping back to the old value returns instantly from cache.
+- **No** — the panel re-renders with the new value but the chunker is not invoked. These settings only affect display + ingest filtering.
+
+This lets you experiment freely with view-only fields without paying for chunker runs you don't need.
+
+## Default profile values
+
+The default chunker settings, as exposed by `DEFAULT_CHUNK_SETTINGS`:
+
+```ts
+{
+  maxChunkTokens: 500,
+  minChunkChars: 80,
+  headingLookback: 600,
+  letterRatio: 40,
+  dehyphenate: true,
+  splitByArticle: true,
+  duplicateMinChars: 60,
+  dropDuplicates: false,
+}
+```
+
+These are tuned for prose-heavy article-numbered documents (laws, regulations, contracts). For shorter or more numeric content, lower `minChunkChars` and `letterRatio`.

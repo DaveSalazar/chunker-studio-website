@@ -1,0 +1,57 @@
+---
+title: Instalación
+description: Descarga e instala Chunker Studio en macOS, Windows o Linux.
+---
+
+Chunker Studio se distribuye como un binario de escritorio para macOS, Windows y Linux. No hay componente en la nube — cada análisis, segmentación y edición se ejecuta localmente; solo las llamadas a la API de embeddings salen de la máquina, y solo cuando haces clic en **Ingestar**.
+
+## Descargar
+
+La última versión se publica en GitHub Releases:
+
+- [https://github.com/DaveSalazar/chunker-studio/releases](https://github.com/DaveSalazar/chunker-studio/releases)
+
+Elige el artefacto para tu plataforma:
+
+| Plataforma | Archivo |
+| --- | --- |
+| macOS (Apple Silicon + Intel) | `Chunker-Studio-x.y.z.dmg` (binario universal) |
+| Windows | `chunker-studio-x.y.z-setup.exe` (instalador NSIS) |
+| Linux | `Chunker-Studio-x.y.z.AppImage` o `chunker-studio_x.y.z_amd64.deb` |
+
+## macOS
+
+Abre el `.dmg`, arrastra **Chunker Studio** a tu carpeta de Aplicaciones, luego haz doble clic para iniciarlo.
+
+La compilación aún no está notarizada, por lo que en el primer inicio Gatekeeper de macOS puede mostrar "No se puede abrir Chunker Studio porque no se puede verificar al desarrollador." Para evitarlo: clic derecho sobre el icono de la app, elige **Abrir**, luego haz clic en **Abrir** en el diálogo. macOS recuerda la excepción para los siguientes inicios.
+
+## Windows
+
+Ejecuta `chunker-studio-x.y.z-setup.exe`. El instalador NSIS te permite elegir el directorio de instalación y crea un acceso directo en el menú Inicio.
+
+SmartScreen puede marcar el ejecutable en el primer inicio porque el instalador aún no está firmado. Haz clic en **Más información → Ejecutar de todos modos** para continuar.
+
+## Linux
+
+**AppImage** (portable, funciona en cualquier distro con glibc-2.34+):
+
+```bash
+chmod +x Chunker-Studio-x.y.z.AppImage
+./Chunker-Studio-x.y.z.AppImage
+```
+
+**Debian/Ubuntu** (`.deb`):
+
+```bash
+sudo dpkg -i chunker-studio_x.y.z_amd64.deb
+```
+
+El `.deb` añade una entrada de escritorio bajo **Desarrollo**.
+
+## Verificar la instalación
+
+Inicia la app. La ventana se abre con un área de trabajo vacía y el logo + versión de Chunker Studio en la esquina superior izquierda. Si la versión coincide con la que descargaste, todo está listo.
+
+## Actualizar
+
+Las versiones futuras se publican en la misma página de Releases. Descarga el nuevo artefacto e instálalo sobre el anterior — tu caché de sesión (documentos analizados, ejecuciones de chunking, ediciones manuales) y tu configuración guardada (claves API, perfiles de esquema, URL de base de datos) se mantienen entre actualizaciones.

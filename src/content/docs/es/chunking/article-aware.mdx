@@ -1,0 +1,72 @@
+---
+title: Segmentación por artículo
+description: Cómo Chunker Studio detecta los límites de los artículos y adjunta el encabezado de sección que los rodea.
+---
+
+Cuando un documento parece un texto legal con artículos numerados — un código, reglamento, ley o contrato — el segmentador puede dividir sobre esos límites en lugar de sobre párrafos. Cada chunk representa un artículo (o sub-artículo) con el encabezado de sección padre adjunto como metadato.
+
+## Activación del camino por artículo
+
+Dos condiciones deben cumplirse:
+
+1. `splitByArticle: true` (predeterminado).
+2. El documento contiene **al menos 3** marcadores de artículo, anclados al inicio de línea.
+
+Por debajo de 3 marcadores, el segmentador recurre al modo párrafo — tres es el umbral de "estructuralmente numerado por artículos" vs. "casualmente cita Artículo 5 una o dos veces". Ver [Modo párrafo](/es/chunking/paragraph-fallback/).
+
+## Marcadores de artículo reconocidos
+
+El patrón está anclado al inicio de línea para que una cita "Art. 5" a media oración no sea confundida con un límite de chunk:
+
+```
+(?:^|\n)(?:Art(?:ículo|iculo|icle)?\.?|Sec(?:tion)?\.?|§)\s*(\d+(?:\.\d+)*[A-Z]?)[\.\-\s:]
+```
+
+Esto coincide con:
+
+- **Español**: `Art.`, `Art`, `Artículo`, `Articulo` (con o sin acento)
+- **Inglés**: `Article`, `Article.`, `Sec.`, `Section`
+- **Notación de símbolo de sección**: `§` (con o sin espacio antes del número)
+
+La puntuación final puede ser `.`, `-`, espacio en blanco o `:` — cubre `Art. 1.- foo`, `Article 5: foo`, `Sec. 12. foo`, `§3 foo`.
+
+## Palabras de encabezado reconocidas
+
+Los encabezados de sección — usados para el campo `heading` en cada chunk — coinciden con:
+
+```
+^(CAPÍTULO|SECCIÓN|TÍTULO|LIBRO|PARTE|DISPOSICI[OÓ]N(?:ES)?|CHAPTER|SECTION|TITLE|BOOK|PART)\b
+```
+
+Tanto español como inglés. El orden de las alternativas importa: `PARTE` va antes que `PART` porque la alternancia es voraz por la izquierda, y `PART\b` cortocircuitaría una coincidencia contra el español `PARTE I`.
+
+`DISPOSICI[OÓ]N(?:ES)?` cubre las cuatro formas comúnmente vistas en códigos en español: singular y plural, con o sin acento.
+
+## Notación de sub-artículo
+
+La captura de número acepta notación con puntos: `Art. 140.1.-`, `Art. 140.1.A.-`. Esto es común en leyes que han sido reformadas — los sub-artículos se añaden sin renumerar los existentes. El identificador desnudo (`140.1`) es lo que se almacena en el campo `article` del chunk; las capas de visualización anteponen "Art. " al renderizar.
+
+## La ventana de búsqueda de encabezados
+
+Para cada artículo, el divisor escanea hacia atrás desde la posición de inicio del artículo buscando la línea de encabezado más reciente. La ventana está acotada por el ajuste `headingLookback` (predeterminado 600 caracteres) — más allá de eso, encabezados de mucho antes en el documento no aplican.
+
+Esto significa que un artículo justo después de `CAPÍTULO I` recibe `heading: "CAPÍTULO I"`. Un artículo 200 párrafos después, sin encabezados intermedios, también recibe `heading: "CAPÍTULO I"`. Un artículo que sigue a `CAPÍTULO II` recibe el nuevo encabezado.
+
+Si la búsqueda no encuentra encabezado dentro de la ventana, el campo `heading` del chunk es `null`.
+
+## Subdivisión de artículos largos
+
+Cuando el cuerpo de un artículo excede `maxChunkTokens × 5` caracteres (un presupuesto de bytes blando que mapea aproximadamente al presupuesto de tokens), el divisor lo subdivide.
+
+Dos estrategias de subdivisión, en orden de preferencia:
+
+1. **Puntos por letra** (`a)`, `b)`, `c)`...): si el artículo enumera cláusulas, divide en esos límites. Cada cláusula permanece intacta.
+2. **Bordes de línea**: divide cuando añadir la siguiente línea excedería el presupuesto de bytes. Nunca divide a media línea.
+
+Ambas mantienen los metadatos de artículo + encabezado idénticos a través de los sub-chunks, así que el consumidor ve `article: "5"` repetido a lo largo de los sub-chunks en los que el artículo original fue partido.
+
+## Soporte bilingüe
+
+Los patrones se unen entre español e inglés en una sola regex — sin bandera de idioma, sin configuración por documento. Documentos mezclados (p. ej., códigos en español traducidos al inglés con texto paralelo) se segmentan sobre el primer marcador que el divisor vea en cada línea.
+
+El soporte bilingüe se extiende a la búsqueda de encabezados, así que un encabezado inglés `CHAPTER I` se adjunta a artículos posteriores en español `Art. 1.- ...` en un documento mezclado.

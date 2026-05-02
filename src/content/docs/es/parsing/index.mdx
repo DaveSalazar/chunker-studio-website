@@ -1,0 +1,47 @@
+---
+title: Resumen del análisis
+description: Cómo Chunker Studio extrae texto de cada formato de archivo soportado.
+---
+
+El análisis es el primer paso del pipeline. Entran bytes, sale texto normalizado, acompañado de offsets por página (cuando aplica) y advertencias sobre cualquier cosa inusual.
+
+## Formatos soportados
+
+| Extensión | Parser | Offsets de página | Notas |
+| --- | --- | --- | --- |
+| `.pdf` | `pdfjs-dist` | sí | Detecta PDFs escaneados; falla con una advertencia. |
+| `.docx` | `mammoth` | no | Texto plano de mejor esfuerzo. |
+| `.doc` | `mammoth` | no | Word legado; mismo parser que `.docx`. |
+| `.txt` | lectura UTF-8 | no | Pasa sin cambios. |
+| `.md` | lectura UTF-8 | no | Los encabezados se mantienen como texto; sin procesamiento de AST. |
+
+Las extensiones no soportadas (p. ej. `.xlsx`, `.rtf`, `.html`) producen un `UnsupportedFormatError` claro en lugar de fallar en silencio.
+
+## Selección del parser
+
+Cada parser declara las extensiones que maneja vía un campo `readonly extensions`. Al iniciar, un registro en memoria los indexa por extensión en minúsculas. Al abrir un archivo:
+
+1. La extensión se normaliza a minúsculas (`.PDF` → `pdf`).
+2. El registro resuelve el parser que coincide (o devuelve `null` si no hay coincidencia).
+3. El parser se invoca con la ruta del archivo; devuelve un `ParsedDocument`.
+
+Un retorno `null` se convierte en `UnsupportedFormatError` en la capa de caso de uso — surfaceado en la UI como "formato no soportado".
+
+## El registro de parsers
+
+El registro está cableado a través de Inversify con un *multi-bind* sobre un símbolo `ParserToken`. Añadir un nuevo formato son dos líneas: vincular la nueva clase de parser, listar la(s) extensión(es) que maneja. No hace falta cambiar el caso de uso ni la UI — el nuevo formato simplemente aparece como soportado.
+
+## Advertencias de análisis
+
+Cada `ParsedDocument` lleva un campo `warnings: string[]`. Entradas comunes:
+
+- `"scanned-pdf"` — menos de ~100 caracteres extraídos por página, lo que indica un documento que requiere OCR. El renderer pasa a modo "formato no soportado" para estos y el segmentador se omite.
+- Advertencias específicas de formato (las quejas de mammoth sobre estilos no reconocidos, etc.) salen verbatim.
+
+Las advertencias se muestran como un indicador amarillo en la pestaña. Pasar el cursor revela la lista.
+
+## Caché del análisis
+
+Cada análisis exitoso se cachea en la base de datos SQLite de sesión. La clave de caché es el hash SHA-256 de los bytes del archivo — abre el mismo archivo dos veces y la segunda apertura es una búsqueda en caché, no un re-análisis.
+
+La caché sobrevive a reinicios de la app. Para invalidar, elimina `session.db` del directorio de datos del usuario (ver [Caché de sesión](/es/storage/session-cache/) para la ruta).

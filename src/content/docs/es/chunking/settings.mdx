@@ -1,0 +1,74 @@
+---
+title: Ajustes de segmentación
+description: Cada parámetro de segmentación, qué hace y cuándo recurrir a él.
+---
+
+Cada ajuste afecta al divisor o a uno de los post-filtros. El panel de ajustes los agrupa por etapa; esta página los lista en el mismo orden, con las concesiones explícitas.
+
+## División
+
+### `splitByArticle`
+
+Alterna entre segmentación por artículo (predeterminado) y modo párrafo. Cuando es `true`, el segmentador usa el modo por artículo si se encuentran al menos 3 marcadores; en otro caso siempre cae al modo párrafo. Cuando es `false`, el segmentador fuerza modo párrafo sin importar el conteo de marcadores.
+
+**Cuándo desactivarlo:** cuando segmentas un corpus donde algunos documentos citan números de artículo sin estar estructurados por artículos (ensayos que referencian leyes), o cuando quieres chunks de forma uniforme párrafo a través de tipos de fuente mezclados.
+
+### `maxChunkTokens`
+
+Techo blando sobre la longitud del chunk, medido en tokens `cl100k_base`. Mapea internamente a un presupuesto de caracteres de `maxChunkTokens × 5` (un token ≈ 4 caracteres en promedio; el 25% extra absorbe desacuerdos del tokenizador).
+
+En modo por artículo, un artículo que excede el presupuesto se subdivide en bordes de puntos por letra (preferido) o en bordes de línea. En modo párrafo, los párrafos que exceden el presupuesto se subdividen línea por línea.
+
+**Cuándo bajarlo:** cuando tu modelo de embeddings *downstream* tiene contexto reducido (p. ej., algunos modelos locales topan en 512). Cuando quieres recuperación muy granular. **Cuándo subirlo:** cuando los artículos son largos pero quieres que cada chunk retenga contexto completo.
+
+### `headingLookback`
+
+Número de caracteres que el divisor por artículo escanea hacia atrás desde cada límite de artículo, buscando el encabezado de sección más reciente (`CHAPTER`, `CAPÍTULO`, etc.).
+
+**Cuándo subirlo:** documentos con artículos largos entre encabezados muy espaciados. **Cuándo bajarlo:** documentos con jerarquía de encabezados muy densa donde podría adjuntarse el encabezado equivocado.
+
+### `dehyphenate`
+
+Vuelve a unir palabras divididas por saltos de línea con un guion final — común en PDFs. Cuando es `true` (predeterminado), el normalizador reescribe `deman-\ndante` → `demandante`.
+
+**Cuándo desactivarlo:** cuando trabajas con documentos que parten palabras intencionalmente (poesía, tipografía), o cuando notas que la regex está destrozando bordes reales de oración (raro; la restricción de minúscula sobre el segundo carácter usualmente lo previene).
+
+## Filtrado
+
+### `minChunkChars`
+
+Longitud mínima de chunk, en caracteres, después de recortar. Los chunks más cortos se descartan.
+
+Atrapa fragmentos cortos sueltos — entradas de tabla de contenidos, números de página que escaparon de la normalización, encabezados de una línea sin cuerpo.
+
+**Predeterminado 20:** descarta cualquier cosa trivialmente corta. **Subir a 80–150:** para pipelines de recuperación que quieren chunks sustantivos. **No subir más allá del artículo significativo más corto** o perderás contenido real.
+
+### `letterRatio`
+
+Porcentaje mínimo de caracteres de letra (`\p{L}`, incluye acentos del español y ñ) en un chunk. Los chunks por debajo de este umbral se descartan.
+
+Filtra tablas de números, listas de citas, direcciones — cualquier cosa donde el contenido alfabético sea escaso.
+
+**Predeterminado 40:** descarta chunks que son >60% no-letra (números, puntuación, espacio en blanco). **Bajar a 20:** cuando tus documentos tienen contenido numérico legítimo (tablas, fórmulas) que quieres preservar. **Subir a 60+:** para recuperación muy intensiva en prosa.
+
+## Solo vista (no afectan caché)
+
+Estos ajustes no afectan la salida del segmentador — controlan cómo el panel de chunks muestra los resultados. Alternarlos no invalida la caché de chunks.
+
+### `duplicateMinChars`
+
+Longitud mínima de chunk antes de que corra el detector de duplicados. Por debajo de esta longitud, todos los chunks se consideran únicos (ya que el texto corto a menudo se duplica inocentemente — frases comunes, *boilerplate*).
+
+**Predeterminado 60:** ignora duplicados entre chunks cortos. **Pon en 0:** desactiva la detección de duplicados por completo.
+
+### `dropDuplicates`
+
+Cuando es `true` (y `duplicateMinChars > 0`), los chunks duplicados se ocultan del panel y se excluyen del payload de ingesta. Solo la primera ocurrencia de cada grupo de duplicados sobrevive.
+
+**Cuándo activar:** ingestar documentos pesados en *boilerplate* (contratos con cláusulas repetidas) donde no quieres el corpus contaminado con vectores duplicados.
+
+## Hash de ajustes y la caché de chunks
+
+La clave de caché del segmentador es `(textHash, settingsHash)` donde `settingsHash` se calcula solo a partir de los campos que afectan la salida del segmentador arriba (`splitByArticle`, `maxChunkTokens`, `headingLookback`, `dehyphenate`, `minChunkChars`, `letterRatio`).
+
+`duplicateMinChars` y `dropDuplicates` están excluidos del hash. Alternarlos vuelve a renderizar el panel pero no vuelve a ejecutar el segmentador — por eso están etiquetados "solo vista".

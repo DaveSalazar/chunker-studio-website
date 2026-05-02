@@ -1,0 +1,44 @@
+---
+title: Word & text files
+description: How DOCX, DOC, TXT, and Markdown files are parsed.
+---
+
+The non-PDF formats share a common shape: read-as-text, no page offsets, minimal post-processing.
+
+## DOCX and DOC
+
+`mammoth` extracts the document body as plain text. Style information (bold, italic, font size) is discarded — the chunker doesn't use it. Headings, paragraphs, and lists become newline-separated text in reading order.
+
+Mammoth's warnings (e.g. "Unrecognized paragraph style: Heading 9") are passed through into `ParsedDocument.warnings`. They're informational, not blocking.
+
+`.doc` (legacy binary Word) goes through the same parser. Coverage is good for documents written in modern Word, weaker for very old `.doc` files exported from WordPerfect or StarOffice — those may need conversion to `.docx` first.
+
+## TXT
+
+A plain UTF-8 read. Whatever's in the file becomes the document text, byte-for-byte.
+
+If the file is encoded in Windows-1252 or another non-UTF-8 encoding, you'll see mojibake (`Ã±` instead of `ñ`). Convert the file with `iconv` first:
+
+```bash
+iconv -f WINDOWS-1252 -t UTF-8 input.txt > input.utf8.txt
+```
+
+## Markdown
+
+Treated identically to TXT — read as UTF-8, no AST parsing. Headings render as plain text (`# Title` stays as `# Title`).
+
+This is intentional: chunkable units in Markdown documents aren't always headings. A paragraph mid-section is a perfectly valid chunk. Letting the chunker apply its normal pipeline yields better results than trying to outsmart it with AST-level splits.
+
+If you want heading-aware chunking on Markdown, write articles in the canonical `Article 1.- ...` style and the article-aware path picks them up.
+
+## What you give up vs. PDF
+
+- **No page offsets.** Click-to-page in the document panel is disabled. Click-to-anchor still works (highlights the source span in the text view).
+- **No scanned-document detection.** Not applicable — text formats either have text or they don't.
+- **No layout reconstruction.** Tables, footnotes, multi-column layouts collapse to plain text in document order.
+
+## When to convert before opening
+
+- **PDFs you authored from Word**: prefer the `.docx` source. PDF text extraction will work but you lose the structured paragraph breaks the original Word file already has.
+- **Scanned PDFs**: OCR them first (`tesseract input.pdf out`) and open the resulting `.txt`.
+- **`.rtf`, `.odt`, `.html`**: not natively supported. Convert to `.docx` (Word, LibreOffice) or `.txt` upstream.

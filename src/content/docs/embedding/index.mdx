@@ -1,0 +1,73 @@
+---
+title: Embedding providers
+description: The provider-agnostic embedding contract — batching, dimensions, credentials.
+---
+
+Embeddings convert each chunk into a fixed-length vector that lives in your corpus. Chunker Studio talks to one of two providers: OpenAI (cloud) or Ollama (local). The provider is pinned by the schema profile, not the chunk — same chunks can be re-embedded against a different provider by switching profiles.
+
+## The contract
+
+Every provider implements one method:
+
+```ts
+interface EmbeddingProvider {
+  embedBatch(texts: string[], options: EmbedOptions): Promise<BatchResult>;
+}
+
+interface BatchResult {
+  vectors: number[][];
+  promptTokens: number; // 0 when not reported (Ollama)
+}
+```
+
+The provider is responsible for:
+
+- Issuing the network call to its endpoint.
+- Verifying every returned vector has `options.dimensions` floats.
+- Throwing a descriptive `Error` when anything fails (the use-case layer surfaces the message in the UI).
+
+## Batching
+
+`embedBatch` accepts up to `BATCH_SIZE = 100` chunks per call. The ingestion use-case slices the chunk list into batches of that size and calls the provider in sequence (not parallel — that triggers OpenAI rate limits faster than it speeds anything up).
+
+OpenAI's hard cap is 2048 per request; we picked 100 as a smaller batch because:
+
+1. **Faster failure recovery.** If one batch fails, you only retry 100 chunks, not 2000.
+2. **More frequent progress updates.** Each batch returning means the progress bar advances.
+3. **Lower memory pressure.** The renderer doesn't hold a 2048-vector buffer.
+
+Ollama's API is single-prompt-per-call regardless. The Ollama provider fans the batch out into 100 individual calls with a small concurrency limit (4 in flight at once).
+
+## Dimension verification
+
+Every returned vector is checked against `options.dimensions` before the result is returned to the caller. If any vector has the wrong length, the provider throws:
+
+```
+OpenAI returned an embedding with 1024 dims; profile expects 1536
+```
+
+This protects the corpus's fixed-dimension `vector(N)` column from accidental writes of wrong-length vectors — Postgres would reject the INSERT, but you'd lose the in-flight batch and the partial cost. Failing early gives a clearer error.
+
+## Failure shapes
+
+Both providers throw plain `Error` instances with descriptive messages:
+
+- `OpenAI request failed: ECONNRESET` — network/abort
+- `OpenAI returned 401: invalid api key` — auth failures, status + body verbatim
+- `OpenAI returned 429: rate limit exceeded` — throttled
+- `Ollama returned 503: model not loaded` — local server problem
+- `Unexpected OpenAI response: missing data array` — schema drift
+- `Embedding count mismatch: expected 100, got 99` — provider returned wrong count
+
+The ingest use-case lets these bubble up. The UI catches them and surfaces the message verbatim.
+
+## Adding a new provider
+
+Two files:
+
+1. Implement `EmbeddingProvider` in `src/main/core/embedding/infrastructure/`.
+2. Bind it in the DI container next to the existing two.
+
+Then extend `StaticEmbeddingProviderRegistry`'s `resolve()` switch to dispatch the new `EmbeddingProviderId`. The schema profile UI's provider dropdown picks up the new option automatically.
+
+The contract surface is small enough that adding Cohere, Voyage, or a custom enterprise endpoint is a one-day task.

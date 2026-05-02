@@ -1,0 +1,63 @@
+---
+title: La caché de sesión
+description: Una base de datos SQLite local que mantiene los resultados de análisis y segmentación entre lanzamientos.
+---
+
+Chunker Studio almacena cada análisis exitoso y cada ejecución de segmentación en un archivo SQLite por usuario. Reabrir un documento que ya analizaste omite el paso de análisis por completo; volver a ejecutar un segmentador con ajustes que ya usaste retorna instantáneamente desde caché.
+
+## Dónde vive
+
+El archivo de base de datos se llama `session.db` y vive dentro del directorio `userData` por usuario de Electron:
+
+| Plataforma | Ruta |
+| --- | --- |
+| macOS | `~/Library/Application Support/chunker-studio/session.db` |
+| Windows | `%APPDATA%\chunker-studio\session.db` |
+| Linux | `~/.config/chunker-studio/session.db` |
+
+Se abre en modo WAL (`journal_mode = WAL`) para que las lecturas concurrentes no bloqueen las escrituras. Las llaves foráneas están activadas (`foreign_keys = ON`) — eliminar una ejecución de segmentación cascada a sus chunks.
+
+## Lo que se cachea
+
+Tres tablas:
+
+- **`parsed_documents`** — una fila por archivo analizado. Con clave `file_hash` (SHA-256 de los bytes). Almacena el texto extraído, conteo de páginas, offsets de página (solo PDFs), advertencias y la marca de tiempo de acceso.
+- **`chunking_runs`** — una fila por par `(text_hash, settings_hash)`. Almacena el JSON de ajustes de segmentación, totales, estrategia, texto normalizado y la marca de tiempo de acceso.
+- **`chunks`** — una fila por chunk en una ejecución, con clave `(text_hash, settings_hash, chunk_index)`. Incluye `manually_edited` (0 o 1).
+
+## Cómo funcionan las claves de caché
+
+- **Análisis** se claves por el SHA-256 de los bytes del archivo. Mismos bytes, misma clave. Renombrar o mover un archivo no invalida la caché.
+- **Segmentaciones** se claves por `(textHash, settingsHash)`:
+  - `textHash` = SHA-256 del texto extraído del archivo (así que distintos formatos de archivo conteniendo texto idéntico comparten una caché).
+  - `settingsHash` = SHA-256 de un subconjunto JSON-serializado estable de los ajustes — solo los campos que afectan la salida del segmentador, nunca los solo-vista.
+
+Esto significa que cambiar `duplicateMinChars` no vuelve a ejecutar el segmentador; cambiar `maxChunkTokens` sí lo hace, y la nueva ejecución se cachea lado a lado con la antigua (sin eviction).
+
+## Ediciones manuales e invalidación de caché
+
+Los chunks editados manualmente (arrastres de límite) se almacenan en la misma tabla `chunks` pero marcados con `manually_edited = 1`. Volver a ejecutar el segmentador con el mismo hash de ajustes:
+
+1. Elimina todas las filas `manually_edited = 0` (chunks auto).
+2. Inserta la nueva salida del segmentador, pero el upsert tiene una guarda `WHERE manually_edited = 0` — así que las filas manuales existentes con el mismo `chunk_index` sobreviven a la operación.
+
+Las ediciones manuales están delimitadas por un par `(textHash, settingsHash)`. Si editas un chunk bajo un hash de ajustes y luego cambias ajustes, la edición no se traspasa — el nuevo hash de ajustes es una fila fresca en `chunking_runs` sin chunks aún.
+
+## Limpiar la caché
+
+Aún no hay un "Limpiar caché" en la app. Para borrar:
+
+1. Sal de Chunker Studio.
+2. Elimina `session.db` desde la ruta de arriba.
+3. Vuelve a lanzar.
+
+El esquema se recrea en la primera lectura de una base de datos vacía, con `schema_meta.version` marcado a la versión actual de migración.
+
+## Migraciones de esquema
+
+El esquema está versionado en una tabla `schema_meta` con una sola fila `version`. Al iniciar, `migrate(db)` camina hacia adelante desde la versión almacenada hasta la versión actual del código, aplicando cada paso idempotentemente:
+
+- **v1 → v2** — añadió `parsed_documents.unsupported_reason`. Los PDFs escaneados cacheados fluyen como `unsupportedReason: "scanned-pdf"` en lugar de ser silenciosamente reanalizados.
+- **v2 → v3** — añadió `parsed_documents.page_offsets_json`. Los análisis pre-v3 cacheados regresan sin `pageOffsets`, así que clic-a-página queda silenciosamente deshabilitado hasta que vuelvas a analizar.
+
+Las migraciones están protegidas por chequeos `columnExists` para que volver a ejecutarlas sea seguro.

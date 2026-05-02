@@ -1,0 +1,44 @@
+---
+title: Word y archivos de texto
+description: Cómo se analizan los archivos DOCX, DOC, TXT y Markdown.
+---
+
+Los formatos no-PDF comparten una forma común: leer-como-texto, sin offsets de página, post-procesamiento mínimo.
+
+## DOCX y DOC
+
+`mammoth` extrae el cuerpo del documento como texto plano. La información de estilo (negrita, cursiva, tamaño de fuente) se descarta — el segmentador no la usa. Encabezados, párrafos y listas se convierten en texto separado por saltos de línea en el orden de lectura.
+
+Las advertencias de mammoth (p. ej., "Estilo de párrafo no reconocido: Encabezado 9") se pasan a `ParsedDocument.warnings`. Son informativas, no bloqueantes.
+
+`.doc` (formato binario legado de Word) pasa por el mismo parser. La cobertura es buena para documentos escritos en Word moderno, más débil para `.doc` muy viejos exportados desde WordPerfect o StarOffice — esos pueden necesitar conversión a `.docx` primero.
+
+## TXT
+
+Una lectura UTF-8 plana. Lo que esté en el archivo se convierte en el texto del documento, byte por byte.
+
+Si el archivo está codificado en Windows-1252 u otra codificación no-UTF-8, verás *mojibake* (`Ã±` en lugar de `ñ`). Convierte el archivo con `iconv` primero:
+
+```bash
+iconv -f WINDOWS-1252 -t UTF-8 input.txt > input.utf8.txt
+```
+
+## Markdown
+
+Tratado idénticamente a TXT — leído como UTF-8, sin parseo de AST. Los encabezados se renderizan como texto plano (`# Título` se queda como `# Título`).
+
+Esto es intencional: las unidades segmentables en documentos Markdown no siempre son encabezados. Un párrafo a media sección es un chunk perfectamente válido. Dejar que el segmentador aplique su pipeline normal da mejores resultados que tratar de superar al chunker con divisiones a nivel AST.
+
+Si quieres segmentación con encabezados sobre Markdown, escribe artículos en el estilo canónico `Article 1.- ...` y el camino por artículo los recoge.
+
+## Lo que se pierde frente a PDF
+
+- **Sin offsets de página.** Clic-a-página en el panel del documento está deshabilitado. Clic-a-anclar todavía funciona (resalta el rango fuente en la vista de texto).
+- **Sin detección de documento escaneado.** No aplica — los formatos de texto tienen texto o no lo tienen.
+- **Sin reconstrucción de layout.** Tablas, notas al pie, layouts multicolumna colapsan a texto plano en orden de documento.
+
+## Cuándo convertir antes de abrir
+
+- **PDFs que tú creaste desde Word**: prefiere la fuente `.docx`. La extracción de texto del PDF funcionará pero pierdes los saltos de párrafo estructurados que el archivo Word original ya tiene.
+- **PDFs escaneados**: pásalos por OCR primero (`tesseract input.pdf out`) y abre el `.txt` resultante.
+- **`.rtf`, `.odt`, `.html`**: no soportados nativamente. Convierte a `.docx` (Word, LibreOffice) o `.txt` aguas arriba.

@@ -1,0 +1,45 @@
+---
+title: Glosario de ajustes
+description: Definiciones de una línea de cada ajuste de segmentación, en orden alfabético.
+---
+
+Búsqueda rápida para cada parámetro del panel de ajustes. Cada fila enlaza a la explicación más profunda en [Ajustes de segmentación](/es/chunking/settings/).
+
+| Ajuste | Tipo | Predeterminado | Afecta caché | Descripción |
+| --- | --- | --- | --- | --- |
+| `dehyphenate` | boolean | `true` | sí | Vuelve a unir palabras divididas por saltos de línea con guion final. |
+| `dropDuplicates` | boolean | `false` | no | Oculta chunks duplicados en el panel y los excluye de la ingesta. |
+| `duplicateMinChars` | number | `60` | no | Longitud mínima de chunk antes de ejecutar detección de duplicados. `0` lo deshabilita. |
+| `headingLookback` | number | `600` | sí | Caracteres a escanear hacia atrás para el encabezado de sección padre. |
+| `letterRatio` | number | `40` | sí | Porcentaje mínimo de caracteres de letra; los chunks por debajo se descartan como ruido. |
+| `maxChunkTokens` | number | `500` | sí | Techo blando para longitud de chunk, aplicado antes de subdividir artículos largos. |
+| `minChunkChars` | number | `20` | sí | Descarta chunks más cortos. Útil para filtrar fragmentos solo-encabezado. |
+| `splitByArticle` | boolean | `true` | sí | Cuando es `false`, fuerza el modo párrafo incluso en documentos con marcadores de artículo. |
+
+## Afecta caché vs solo vista
+
+La columna "Afecta caché" importa para re-ejecuciones del segmentador:
+
+- **Sí** — cambiar este ajuste calcula un nuevo `settingsHash` y vuelve a ejecutar el segmentador. La ejecución previa no se desaloja; volver al valor antiguo regresa instantáneamente desde caché.
+- **No** — el panel se vuelve a renderizar con el nuevo valor pero el segmentador no se invoca. Estos ajustes solo afectan la visualización + filtrado de ingesta.
+
+Esto te deja experimentar libremente con campos solo-vista sin pagar por ejecuciones del segmentador que no necesitas.
+
+## Valores predeterminados del perfil
+
+Los ajustes predeterminados del segmentador, expuestos por `DEFAULT_CHUNK_SETTINGS`:
+
+```ts
+{
+  maxChunkTokens: 500,
+  minChunkChars: 80,
+  headingLookback: 600,
+  letterRatio: 40,
+  dehyphenate: true,
+  splitByArticle: true,
+  duplicateMinChars: 60,
+  dropDuplicates: false,
+}
+```
+
+Estos están afinados para documentos numerados por artículos pesados en prosa (leyes, reglamentos, contratos). Para contenido más corto o más numérico, baja `minChunkChars` y `letterRatio`.

@@ -1,0 +1,90 @@
+---
+title: Preguntas frecuentes
+description: Respuestas a preguntas comunes sobre cómo se comporta Chunker Studio.
+---
+
+## ¿Por qué mi documento usa modo párrafo en lugar de segmentación por artículo?
+
+El camino por artículo necesita **al menos 3** marcadores de artículo anclados al inicio de línea. Por debajo de ese umbral, el segmentador trata las menciones sueltas de "Art. 5" como citas en lugar de límites de artículo y cae al modo párrafo.
+
+Verifica que tu documento tenga `Art. N`, `Article N`, `Sec. N`, `Section N` o `§ N` al inicio de líneas separadas para cada artículo. Las ocurrencias a media párrafo no cuentan. Ver [Segmentación por artículo](/es/chunking/article-aware/) para el patrón exacto.
+
+Si `splitByArticle` es `false`, el segmentador está en modo párrafo forzado sin importar el conteo de marcadores. Vuelve a activarlo.
+
+## ¿Por qué faltan algunos chunks del panel?
+
+Tres filtros corren después del divisor y descartan chunks que no pasan:
+
+- **`minChunkChars`** — los chunks más cortos se descartan después de recortar.
+- **Filtro solo-encabezado** — los chunks de una sola línea que coinciden con el patrón de encabezado sin cuerpo debajo se descartan.
+- **`letterRatio`** — los chunks donde las letras son menos de este porcentaje se descartan (tablas numéricas, listas de citas, etc.).
+
+Si un chunk que esperabas no aparece, baja `minChunkChars` o `letterRatio` y vuelve a ejecutar. Ver [Ajustes de segmentación](/es/chunking/settings/).
+
+## ¿Por qué difieren los conteos de chunks entre ejecuciones?
+
+Dos ajustes afectan la invalidación de caché y disparan una re-segmentación completa: `splitByArticle`, `maxChunkTokens`, `minChunkChars`, `headingLookback`, `letterRatio`, `dehyphenate`. Cambiar cualquiera produce una nueva lista de chunks bajo una nueva clave de caché.
+
+Dos ajustes solo-vista no invalidan la caché: `duplicateMinChars`, `dropDuplicates`. Alternarlos cambia lo que se muestra en el panel sin volver a ejecutar el segmentador, así que los *conteos* de chunks mostrados pueden caer cuando los duplicados se ocultan — pero la ejecución subyacente aún tiene el conteo original.
+
+## ¿Por qué el mismo documento se vuelve a analizar en cada lanzamiento?
+
+No debería. La caché de análisis está claveada por el hash SHA-256 de los bytes del archivo. Si un documento se vuelve a analizar en cada lanzamiento, posibles causas:
+
+- El archivo se está modificando entre lanzamientos (los cambios de timestamp solos no importan; los cambios de bytes sí).
+- La base de datos de sesión fue eliminada o corrompida. Verifica que `session.db` exista en la [ruta para tu plataforma](/es/storage/session-cache/).
+- Un PDF fue analizado originalmente bajo v2 del esquema (sin `page_offsets_json`); para obtener salto-a-página-al-clic, vuélvelo a analizar después de actualizar. La caché de segmentación y embedding aún acierta incluso cuando faltan los offsets de página.
+
+## ¿Por qué OpenAI retorna un error de "dimension mismatch"?
+
+El valor `dimensions` fijado del perfil de esquema no concuerda con lo que el modelo retornó. Causas:
+
+- El `dimensions` del perfil está puesto a un valor que el modelo no soporta (p. ej., 4096 contra `text-embedding-3-small` que tope en 1536).
+- Se cambió el modelo en el perfil pero `dimensions` no se actualizó.
+- Un modelo viejo de Ollama está siendo sondeado contra una dimensión almacenada de un perfil de un modelo distinto.
+
+Abre **Configurar → Esquemas → [tu perfil] → Embedding** y o vuelve a sondear (Ollama) o pon la dimensión a un valor que el modelo soporte (OpenAI: 1536 o 3072 para `text-embedding-3-*`).
+
+## ¿Por qué Ollama es mucho más lento que OpenAI?
+
+El endpoint `/api/embeddings` de Ollama toma **un *prompt* por llamada HTTP**, no un batch. OpenAI toma 100 chunks por llamada. Incluso con la concurrencia de 4 vías de Chunker Studio sobre Ollama, estás emitiendo 25× más viajes redondos HTTP para la misma carga de trabajo.
+
+Los modelos locales también corren en tu CPU/GPU en lugar de los pools de TPU de OpenAI — incluso sin latencia de red, la inferencia misma es más lenta.
+
+Para ingesta de alto throughput, OpenAI es más rápido y (con `text-embedding-3-small`) a menudo más barato que la electricidad para correr un modelo local de calidad similar.
+
+## ¿Dónde almacena Chunker Studio mis claves API?
+
+Cifradas en reposo vía la API `safeStorage` de Electron. El backend de cifrado es específico del SO:
+
+- **macOS** — Llavero (Keychain)
+- **Windows** — DPAPI
+- **Linux** — `libsecret` (gnome-keyring o kwallet)
+
+El blob cifrado vive en el archivo de configuración de la app. La clave en texto plano nunca se escribe a disco. El descifrado está restringido por tu sesión de usuario del SO.
+
+## ¿Puedo ejecutar Chunker Studio contra un Postgres remoto?
+
+Sí. Configura la URL de la base de datos a una cadena de conexión `postgres://...` apuntando a tu host remoto. Usa `?sslmode=verify-full` para proveedores hospedados (Supabase, Neon, RDS). Ver [corpus pgvector → Modos SSL](/es/storage/pgvector-corpus/).
+
+La extensión pgvector debe estar instalada en la base de datos remota. La mayoría de proveedores hospedados de Postgres lo soportan vía `CREATE EXTENSION vector;` — verifica los docs de tu proveedor.
+
+## ¿Soporta Chunker Studio idiomas distintos al español e inglés?
+
+El bilingüismo español + inglés está integrado para el divisor de artículos y el detector de encabezados. Otros idiomas no están soportados en el camino por artículo — esos documentos caen al modo párrafo (que es agnóstico al idioma, ya que solo divide en líneas en blanco).
+
+Los proveedores de embeddings, por otro lado, son dependientes del modelo: `text-embedding-3-*` y `mxbai-embed-large` son multilingües. Segmentación por párrafo + un modelo de embedding multilingüe te da recuperación decente en cualquier idioma.
+
+Para añadir otro idioma al camino por artículo, las dos constantes regex en `articleSplitter.ts` (`ARTICLE_PATTERN` y `HEADING_PATTERN`) necesitan extenderse con las palabras relevantes. La plomería es la misma — solo cambia el léxico.
+
+## ¿Cómo restablezco a predeterminados?
+
+No hay restablecimiento dentro de la app. Para empezar de cero:
+
+1. Sal de Chunker Studio.
+2. Elimina el directorio `userData` de la app (la ruta varía — ver [Caché de sesión](/es/storage/session-cache/) para la ruta específica del SO).
+3. Vuelve a lanzar.
+
+Esto limpia la caché de sesión, todos los perfiles de esquema, ambas claves API y la URL de base de datos. Los perfiles incluidos vuelven a sembrarse en el primer lanzamiento.
+
+Para restablecer solo los ajustes de segmentación sin borrar todo lo demás, cambia cada ajuste de vuelta a su valor predeterminado listado en [Glosario de ajustes](/es/reference/settings-glossary/).

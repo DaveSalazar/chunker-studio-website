@@ -1,0 +1,62 @@
+---
+title: Edición manual de chunks
+description: Cuando la división automática se equivoca con un límite, arrástralo.
+---
+
+Incluso un segmentador bien afinado a veces dividirá donde preferirías que no, o fusionará donde debería haber dividido. Chunker Studio te permite agarrar el límite entre dos chunks adyacentes y arrastrarlo al offset que quieras, y recuerda tu edición a través de re-segmentaciones.
+
+## El manejador de límite
+
+Entre cada par de chunks adyacentes en el panel derecho, una fina línea horizontal. Al pasar el cursor revela un icono de agarre y el cursor cambia para indicar que la línea es arrastrable.
+
+Los límites entre chunks no adyacentes (donde hay una brecha de texto sin segmentar) no son arrastrables — solo puedes redistribuir texto entre dos chunks existentes, no absorber brechas. Las brechas usualmente significan contenido filtrado (solo encabezado, ratio de letras bajo).
+
+## Detalles de la interacción de arrastre
+
+Mientras arrastras:
+
+- El manejador sigue al puntero verticalmente a través del texto visible de ambos chunks.
+- El panel de chunks resalta el nuevo punto de división proyectado tanto en el chunk que se va como en el que entra.
+- La vista previa de PDF (para PDFs) no se actualiza durante el arrastre — solo al soltar.
+
+Al soltar, el nuevo límite se confirma. Ambos chunks se vuelven a renderizar con sus nuevos textos, conteos de caracteres, conteos de tokens y offsets.
+
+## Ajuste a borde de palabra
+
+El offset arrastrado se ajusta al borde de palabra más cercano dentro de una ventana de 32 caracteres. Esto significa:
+
+- Soltar el manejador "a media palabra" redondea al inicio o fin de la palabra (lo que sea más cercano).
+- Soltar en una secuencia larga de espacio en blanco se ajusta al inicio de la siguiente palabra.
+- Si no hay borde de palabra dentro de la ventana, el punto de soltado se respeta tal cual (raro; solo ocurre en secuencias muy largas de caracteres no-palabra).
+
+El resultado: una edición manual siempre termina en un borde de palabra limpio, nunca a media palabra.
+
+## Lo que se persiste
+
+Tanto el chunk izquierdo como el derecho se actualizan en la caché SQLite de sesión, con `manually_edited = 1`. El registro persistido incluye:
+
+- `text` — el nuevo texto del chunk
+- `char_count`, `token_count` — recalculados
+- `start_offset`, `end_offset` — los nuevos offsets en la fuente
+
+El `accessed_at` de la fila de la ejecución de chunking también se actualiza — útil para políticas de eviction de caché en el futuro.
+
+## Comportamiento al re-segmentar
+
+Cuando cambias un ajuste del segmentador y este se vuelve a ejecutar, se busca la fila de caché existente para el nuevo hash de ajustes (si existe), pero Chunker Studio se preocupa de preservar las ediciones manuales a través de re-segmentaciones bajo el **mismo** hash de ajustes:
+
+1. Los chunks auto-generados (`manually_edited = 0`) se eliminan.
+2. La nueva salida del segmentador se hace upsert con `WHERE manually_edited = 0` — así que cualquier fila existente editada manualmente con el mismo `chunk_index` se deja sin tocar.
+3. Las nuevas filas auto rellenan los huecos.
+
+Esto significa que una edición manual en el índice 5 sobrevive a un cambio de `maxChunkTokens` siempre que la nueva ejecución del segmentador también produzca un chunk en el índice 5. Si los índices se desplazan (lo que es común cuando cambian los presupuestos), la edición manual queda huérfana en su índice original — todavía visible en el panel, pero posiblemente desincronizada con los chunks auto que la rodean.
+
+## Deshacer / revertir
+
+Hoy no hay deshacer por edición. Para revertir un chunk editado manualmente de vuelta a auto:
+
+1. Abre la base de datos SQLite directamente (ruta en [Caché de sesión](/es/storage/session-cache/)).
+2. Ejecuta `DELETE FROM chunks WHERE manually_edited = 1 AND text_hash = ? AND settings_hash = ?` para la ejecución que quieres restablecer.
+3. Vuelve a disparar una ejecución de chunking alternando cualquier ajuste de ida y vuelta — el segmentador rellena las filas ahora vacías.
+
+Una UI de primera clase "Restablecer ediciones" está en el roadmap.

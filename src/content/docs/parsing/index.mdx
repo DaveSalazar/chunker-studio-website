@@ -1,0 +1,47 @@
+---
+title: Parsing overview
+description: How Chunker Studio extracts text from each supported file format.
+---
+
+Parsing is the first step of the pipeline. Bytes go in, normalized text comes out, accompanied by per-page offsets (when applicable) and warnings about anything unusual.
+
+## Supported formats
+
+| Extension | Parser | Page offsets | Notes |
+| --- | --- | --- | --- |
+| `.pdf` | `pdfjs-dist` | yes | Detects scanned PDFs; falls through with a warning. |
+| `.docx` | `mammoth` | no | Best-effort plain text. |
+| `.doc` | `mammoth` | no | Legacy Word; same parser as `.docx`. |
+| `.txt` | utf-8 read | no | Pass-through. |
+| `.md` | utf-8 read | no | Headings are kept as text; no AST processing. |
+
+Unsupported extensions (e.g. `.xlsx`, `.rtf`, `.html`) produce a clear `UnsupportedFormatError` instead of a silent failure.
+
+## Parser selection
+
+Each parser declares the extensions it handles via a `readonly extensions` field. At startup, an in-memory registry indexes them by lower-case extension. When a file is opened:
+
+1. The extension is normalized to lower-case (`.PDF` → `pdf`).
+2. The registry resolves the matching parser (or returns `null` if there is no match).
+3. The parser is called with the file path; it returns a `ParsedDocument`.
+
+A `null` return becomes `UnsupportedFormatError` at the use-case layer — surfaced in the UI as "format not supported."
+
+## The parser registry
+
+The registry is wired through Inversify with a multi-bind on a `ParserToken` symbol. Adding a new format is two lines: bind the new parser class, list the extension(s) it owns. No changes needed to the use-case or the UI — the new format just appears as supported.
+
+## Parse warnings
+
+Every `ParsedDocument` carries a `warnings: string[]` field. Common entries:
+
+- `"scanned-pdf"` — fewer than ~100 chars per page extracted, indicating an OCR-required document. The renderer flips into "format not supported" mode for these and the chunker is bypassed.
+- Format-specific warnings (mammoth's complaints about unrecognized styles, etc.) bubble through verbatim.
+
+Warnings show as a yellow indicator on the tab. Hovering reveals the list.
+
+## Caching parsed output
+
+Every successful parse is cached in the session SQLite database. The cache key is the SHA-256 hash of the file bytes — open the same file twice and the second open is a cache lookup, not a re-parse.
+
+The cache survives app restarts. To invalidate, delete `session.db` from the user-data directory (see [Session cache](/storage/session-cache/) for the path).

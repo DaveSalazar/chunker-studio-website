@@ -1,0 +1,48 @@
+---
+title: Recorrido por la interfaz
+description: Una mirada guiada al área de trabajo — pestañas, paneles y dónde vive cada pieza de estado.
+---
+
+La ventana de Chunker Studio está dividida en algunas regiones persistentes. Una vez que sabes para qué sirve cada una, el resto del índice de la documentación es más fácil de navegar.
+
+## La barra superior
+
+A lo largo de la parte superior: el logo y la versión de Chunker Studio, un menú **Archivo** (Abrir, Abrir Carpeta, Recientes), un botón **Ajustes** (abre el cajón derecho) y un botón **Configurar** que abre el panel de configuración de Esquemas / Embeddings / Base de datos.
+
+El número de versión también es la versión de la build que estás ejecutando — útil al reportar issues.
+
+## La barra de pestañas
+
+Cada documento abierto es una pestaña. Las pestañas persisten entre relanzamientos: cerrar la ventana y reabrirla restaura el mismo conjunto, con los resultados de análisis y segmentación de cada documento recargados desde la caché de sesión (sin re-trabajo).
+
+Un pequeño indicador junto al nombre de cada pestaña refleja el estado:
+- **Spinner** — análisis o segmentación en progreso
+- **Punto sólido** — terminado, chunks listos
+- **Advertencia** — advertencias de análisis (al pasar el cursor se ven los detalles, p. ej. "PDF escaneado, no se extrajo texto")
+
+## El panel del documento (izquierda)
+
+Muestra la fuente. Para PDFs, esto es una vista previa real de PDF renderizada vía `pdfjs-dist`. Para DOCX/TXT/MD, es el texto normalizado en una vista monoespaciada.
+
+Hacer clic en cualquier chunk del panel derecho resalta el rango correspondiente aquí. Para PDFs, la vista previa también desplaza automáticamente a la página que contiene ese rango.
+
+## El panel de chunks (derecha)
+
+Una lista virtualizada de chunks. La lista usa [react-window](https://github.com/bvaughn/react-window) para que un documento de 5.000 chunks haga *scroll* tan rápido como uno de 50.
+
+Cada fila de chunk muestra índice, artículo, encabezado y conteos. El cuerpo de la fila muestra el texto del chunk. Los chunks largos se truncan con "ver más" — clic para expandir.
+
+Entre filas adyacentes de chunks, un fino **manejador de límite** te permite arrastrar el punto de división. Ver [Edición manual de chunks](/es/chunking/manual-editing/).
+
+## El cajón de ajustes
+
+Se desliza desde la derecha al hacer clic en **Ajustes** en la barra superior. Tres grupos:
+- **División** — `splitByArticle`, `maxChunkTokens`, `headingLookback`, `dehyphenate`
+- **Filtrado** — `minChunkChars`, `letterRatio`
+- **Solo vista** — `duplicateMinChars`, `dropDuplicates` (no afectan la salida del segmentador, solo cómo se muestra el panel)
+
+Los cambios se aplican en vivo. Cada combinación única se cachea, así que alternar ajustes adelante y atrás es gratis tras la primera ejecución.
+
+## La barra de estado
+
+En la parte inferior de la ventana. Muestra los tiempos de análisis/segmentación, hits/misses de caché para la pestaña activa y cualquier progreso de ingesta en curso. Durante una ingesta, una barra de progreso rastrea las fases de embedding y escritura.

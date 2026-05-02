@@ -1,0 +1,66 @@
+# Deploys the built site to GitHub Pages on every push to main.
+#
+# Before this works, in the repo on github.com:
+#   Settings → Pages → Build and deployment → Source: "GitHub Actions"
+#
+# After the first successful run, the site is at:
+#   https://DaveSalazar.github.io/chunker-studio-website/
+#
+# To wire up a custom domain later:
+#   1. Settings → Pages → add the custom domain
+#   2. Drop the VITE_BASE_PATH env var below (so `base` defaults to `/`)
+#   3. (DNS) point a CNAME at DaveSalazar.github.io
+
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  # Allows manual re-deploys from the Actions tab without a code change.
+  workflow_dispatch:
+
+# Required by actions/deploy-pages.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Allow only one concurrent Pages deploy. Queue new ones rather than
+# cancelling — half-deployed sites are worse than slightly-stale ones.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run typecheck
+
+      - run: npm run build
+        env:
+          # Drop this once you wire a custom domain (see top of file).
+          ASTRO_BASE: /chunker-studio-website/
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,52 @@
+---
+title: Proveedor Ollama
+description: Embeddings localmente con un servidor Ollama — sin claves API, sin costos de tokens.
+---
+
+Ollama corre como servidor local (predeterminado `http://localhost:11434`) y expone un endpoint de embeddings por modelo. Chunker Studio abanica una petición HTTP por chunk con un pequeño límite de concurrencia — la API de Ollama toma un *prompt* a la vez.
+
+## Instalar Ollama
+
+Elige el instalador que se ajuste a tu plataforma:
+
+- **macOS**: `brew install ollama` o descarga desde [ollama.com](https://ollama.com)
+- **Linux**: `curl -fsSL https://ollama.com/install.sh | sh`
+- **Windows**: descarga el instalador desde [ollama.com](https://ollama.com)
+
+Después de instalar, el CLI `ollama` está disponible y el servidor puede iniciarse con `ollama serve` (o corre como servicio del sistema dependiendo de la plataforma).
+
+## Descargar un modelo de embeddings
+
+Ollama hospeda un puñado de modelos de embeddings. Los predeterminados funcionan bien:
+
+```bash
+ollama pull nomic-embed-text       # 768 dims, rápido, fuerte en inglés
+ollama pull mxbai-embed-large      # 1024 dims, multilingüe
+ollama pull snowflake-arctic-embed # 768 dims, afinado para recuperación
+```
+
+La primera descarga baja los pesos del modelo (~250-1500 MB dependiendo del modelo). Las ejecuciones siguientes son instantáneas.
+
+## Configurar la URL
+
+Abre **Configurar → Embeddings → Ollama**. La URL base predeterminada es `http://localhost:11434` — déjala en blanco para usar la predeterminada, o ponla explícita si Ollama corre en otro host o puerto.
+
+Las barras finales se eliminan automáticamente. `http://host:11434///` y `http://host:11434` ambas funcionan.
+
+## Sondear dimensiones
+
+A diferencia del mapa modelo→dim hard-coded de OpenAI, Ollama no publica dimensiones en una lista estable — varían por modelo y por cuantización. El panel de ajustes tiene un botón **Sondear** que emite un embedding de prueba con un solo *prompt* y lee la longitud del vector retornado.
+
+La dimensión sondeada se almacena entonces en el perfil de esquema para que el proveedor pueda verificar cada batch posterior contra ella. Cambiar de modelo requiere volver a sondear.
+
+## Lo que se pierde frente a OpenAI
+
+- **Sin reporte de tokens.** El endpoint de embeddings de Ollama no retorna conteos de tokens. El proveedor siempre retorna `promptTokens: 0`. Las previsualizaciones de costo muestran "gratis" para perfiles de Ollama.
+- **Throughput más lento.** Ollama sirve un embedding por llamada HTTP; OpenAI hace 100. El proveedor de Ollama de Chunker Studio corre 4 peticiones concurrentes a la vez, pero un documento de 1000 chunks aún tarda más que el mismo documento en OpenAI.
+- **Sin SLA de calidad.** Los modelos de embeddings de código abierto generalmente están un escalón detrás de los modelos cerrados de frontera. Para recuperación de alta apuesta, evalúa antes de comprometerte.
+
+## Ajuste de rendimiento
+
+La concurrencia de 4 vías está hard-coded dentro del proveedor. Si tienes una máquina local potente, puedes correr múltiples instancias de Ollama detrás de un balanceador de carga y apuntar Chunker Studio a él. Cada upstream aún ve un *prompt* por llamada, pero el LB abanica entre ellos.
+
+Para uso de escritorio común, la concurrencia predeterminada está bien — Ollama satura la GPU con 1-2 *prompts* en vuelo, así que aumentar la concurrencia más allá de eso no ayuda y añade contención de cola.

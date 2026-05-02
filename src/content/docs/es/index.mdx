@@ -1,0 +1,38 @@
+---
+title: Chunker Studio
+description: Herramienta de escritorio para inspeccionar y ajustar pipelines de segmentación de documentos.
+template: splash
+hero:
+  tagline: Un banco de trabajo de escritorio para afinar cómo tus artículos, contratos y manuales se dividen en fragmentos buscables.
+  actions:
+    - text: Comenzar
+      link: getting-started/installation/
+      icon: right-arrow
+      variant: primary
+    - text: Ver en GitHub
+      link: https://github.com/DaveSalazar/chunker-studio
+      icon: external
+---
+
+import { Card, CardGrid } from "@astrojs/starlight/components";
+
+## ¿Qué es Chunker Studio?
+
+Chunker Studio es una aplicación de escritorio para previsualizar y refinar el paso de segmentación (*chunking*) de un pipeline de recuperación. Suelta un PDF, DOCX, TXT o Markdown, observa cómo se analiza, mira los chunks que produce el divisor por artículo, ajusta los parámetros y escribe el resultado en un corpus Postgres + pgvector.
+
+## Por dónde empezar
+
+<CardGrid>
+  <Card title="Instalar" icon="rocket">
+    Descarga una versión para macOS, Windows o Linux y ejecútala. Ver [Instalación](/es/getting-started/installation/).
+  </Card>
+  <Card title="Primer documento" icon="document">
+    Abre un archivo, observa cómo se analiza y segmenta, y recorre el área de trabajo. Ver [Primer documento](/es/getting-started/first-document/).
+  </Card>
+  <Card title="Ajustar el segmentador" icon="setting">
+    La referencia completa de ajustes, qué hace cada uno y cuándo usarlo. Ver [Ajustes de segmentación](/es/chunking/settings/).
+  </Card>
+  <Card title="Cargar tu corpus" icon="cloud-upload">
+    Configura un perfil de esquema, apunta a una base de datos Postgres, ingesta. Ver [Flujo en dos fases](/es/ingestion/).
+  </Card>
+</CardGrid>

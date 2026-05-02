@@ -1,0 +1,44 @@
+---
+title: Paragraph fallback
+description: How the chunker handles documents that don't have article structure.
+---
+
+Documents without article markers — briefs, manuals, blog posts, internal memos — fall through to paragraph-based chunking. It's the conservative default: never produces wrong structure, just less useful structure.
+
+## When the fallback fires
+
+Two paths into paragraph mode:
+
+1. **Insufficient markers** — the article splitter found fewer than 3 markers in the normalized text. The threshold avoids treating a document with one or two stray "Art. 5" citations as an article-numbered text.
+2. **Manual override** — `splitByArticle: false` in settings. Useful when a document does happen to have article markers but you'd rather chunk on paragraphs (e.g. an essay that quotes a law).
+
+## How paragraphs are detected
+
+Paragraphs are runs of non-blank lines separated by blank lines. The detector splits on `\n\n+` and trims each resulting block. Empty blocks are skipped.
+
+This is the simplest possible definition. It works because the normalizer has already collapsed multi-blank runs to a single `\n\n` and stripped trailing whitespace, so a paragraph break really does correspond to two consecutive newlines in the input.
+
+## Token budget enforcement
+
+Each paragraph becomes a candidate chunk. If a paragraph by itself exceeds `maxChunkTokens × 5` characters, it's subdivided line-by-line until each sub-chunk fits the budget. Lines are kept intact — never split mid-line.
+
+If consecutive small paragraphs would together still fit the budget, they're **not** merged. Each paragraph stays its own chunk. This keeps the chunk-to-source mapping simple: every chunk corresponds to exactly one paragraph (or one slice of one paragraph), never to a fusion of several.
+
+## Limitations vs. article-aware
+
+In paragraph mode:
+
+- **`article`** is `null` on every chunk. There's no canonical identifier to attach.
+- **`heading`** is `null` on every chunk. Heading-pattern lines (`# My Section`, `INTRODUCCIÓN`) become text in their own paragraph, but aren't promoted to metadata.
+- **No sub-article structure.** Long sections aren't subdivided at logical boundaries (lettered points, sub-numbers) — only at line boundaries.
+
+Retrieval-side, this means filtering or grouping by article/heading isn't possible for paragraph-mode chunks. If your downstream needs that, either (a) restructure the source to use article markers, or (b) post-process the chunks to attach metadata after the fact.
+
+## When to force paragraph mode
+
+Set `splitByArticle: false` when:
+
+- The document cites article numbers (`as set out in Article 5...`) but isn't itself article-structured. The article splitter would emit a chunk per citation, which is rarely what you want.
+- You want uniform chunk granularity across a corpus where some documents are article-structured and some aren't. Paragraph mode treats them identically.
+
+For everything else, leave `splitByArticle: true`. The 3-marker threshold already protects against false positives.

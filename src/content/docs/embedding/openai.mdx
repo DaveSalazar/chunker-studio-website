@@ -1,0 +1,68 @@
+---
+title: OpenAI provider
+description: Configuring OpenAI as the embedding backend.
+---
+
+The OpenAI provider hits `POST https://api.openai.com/v1/embeddings`. It supports any `text-embedding-*` model your account has access to.
+
+## Models supported
+
+| Model | Default dimensions | Notes |
+| --- | --- | --- |
+| `text-embedding-3-small` | 1536 | Recommended default. Best quality-per-dollar. |
+| `text-embedding-3-large` | 3072 | Highest quality. Use when retrieval precision matters more than cost. |
+| `text-embedding-ada-002` | 1536 | Legacy. Still supported; no reason to choose it for new work. |
+
+Both `text-embedding-3-*` models accept a `dimensions` parameter to truncate the output to a smaller value. Chunker Studio passes the profile's pinned `dimensions` so you can ingest at, say, 768 dims to save corpus storage.
+
+## Configuring the API key
+
+Open **Configure → Embedding → OpenAI**. Paste your secret key (starts with `sk-`) and click **Save**. The key is validated by issuing a minimal request to `/v1/models` — if the response is 200, the key is accepted.
+
+You can change the key any time. The new key is used immediately for the next ingest.
+
+## Where the key is stored
+
+The key is encrypted at rest using Electron's `safeStorage` API:
+
+- **macOS** — Keychain
+- **Windows** — DPAPI (Data Protection API)
+- **Linux** — `libsecret` (gnome-keyring or kwallet, whichever the desktop session provides)
+
+The encrypted blob lives in your config file alongside the rest of the app config. The plaintext key is never written to disk. The decryption is gated by your OS user session — another user account on the same machine can't read your key.
+
+## Per-batch limits
+
+`embedBatch` accepts up to **100 chunks per call** (defined by `BATCH_SIZE`). The ingestion use-case slices your chunk list into 100-sized batches and calls the provider sequentially. A 1000-chunk document = 10 sequential API calls.
+
+OpenAI's actual limit is 2048 per request, but smaller batches recover faster from transient failures and keep the progress bar moving.
+
+## Cost estimation
+
+The settings panel shows a live cost preview based on:
+
+- The number of chunks in the current run
+- The total tokens (sum of `tokenCount` across chunks)
+- OpenAI's published per-1M-token rate for the pinned model
+
+The estimate is approximate — actual billing rounds tokens slightly differently, so expect ~1% drift between the preview and your monthly invoice.
+
+## Error responses
+
+The provider throws on every non-2xx response, including the body verbatim:
+
+```
+OpenAI returned 401: { "error": { "message": "Incorrect API key provided", ... } }
+OpenAI returned 429: { "error": { "message": "You exceeded your current quota", ... } }
+OpenAI returned 400: dimensions not supported for model X
+```
+
+A `429` is your signal to slow down or top up your account; the app doesn't auto-retry. A `401` means your key is wrong or revoked.
+
+For dimension mismatches (server returned a vector with the wrong length), the error is generated client-side:
+
+```
+OpenAI returned an embedding with 1024 dims; profile expects 1536
+```
+
+This usually means the profile's `dimensions` value disagrees with the model's defaults. Update the profile to match.

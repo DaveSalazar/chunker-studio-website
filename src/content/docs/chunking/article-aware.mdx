@@ -1,0 +1,72 @@
+---
+title: Article-aware splitting
+description: How Chunker Studio detects article boundaries and attaches the surrounding heading.
+---
+
+When a document looks like an article-numbered legal text — a code, regulation, statute, or contract — the chunker can split on those boundaries instead of on paragraphs. Each chunk represents one article (or sub-article) with the parent section heading attached as metadata.
+
+## Triggering the article path
+
+Two conditions must hold:
+
+1. `splitByArticle: true` (default).
+2. The document contains **at least 3** article markers, anchored to start of line.
+
+Below 3 markers, the chunker falls back to paragraph mode — three is the threshold for "structurally article-numbered" vs. "happens to cite Article 5 once or twice." See [Paragraph fallback](/chunking/paragraph-fallback/).
+
+## Recognized article markers
+
+The pattern is anchored to start of line so a mid-sentence "Art. 5" citation isn't mistaken for a chunk boundary:
+
+```
+(?:^|\n)(?:Art(?:ículo|iculo|icle)?\.?|Sec(?:tion)?\.?|§)\s*(\d+(?:\.\d+)*[A-Z]?)[\.\-\s:]
+```
+
+This matches:
+
+- **Spanish**: `Art.`, `Art`, `Artículo`, `Articulo` (with or without accent)
+- **English**: `Article`, `Article.`, `Sec.`, `Section`
+- **Section-symbol notation**: `§` (with or without a space before the number)
+
+Trailing punctuation can be `.`, `-`, whitespace, or `:` — covers `Art. 1.- foo`, `Article 5: foo`, `Sec. 12. foo`, `§3 foo`.
+
+## Recognized heading words
+
+Section headings — used for the `heading` field on each chunk — match:
+
+```
+^(CAPÍTULO|SECCIÓN|TÍTULO|LIBRO|PARTE|DISPOSICI[OÓ]N(?:ES)?|CHAPTER|SECTION|TITLE|BOOK|PART)\b
+```
+
+Both Spanish and English. The order of alternatives matters: `PARTE` comes before `PART` because alternation is left-greedy, and `PART\b` would otherwise short-circuit a match against Spanish `PARTE I`.
+
+`DISPOSICI[OÓ]N(?:ES)?` covers all four forms commonly seen in Spanish codes: singular and plural, with or without the accent.
+
+## Sub-article notation
+
+The number capture accepts dotted notation: `Art. 140.1.-`, `Art. 140.1.A.-`. This is common in laws that have been reformed — sub-articles are added without renumbering the existing ones. The bare identifier (`140.1`) is what gets stored in the chunk's `article` field; display layers prepend "Art. " when rendering.
+
+## The heading-lookback window
+
+For each article, the splitter scans backwards from the article's start position for the most recent heading line. The window is bounded by the `headingLookback` setting (default 600 chars) — beyond that, headings from much earlier in the document don't apply.
+
+This means an article right after `CHAPTER I` gets `heading: "CHAPTER I"`. An article 200 paragraphs later, with no intervening heading, also gets `heading: "CHAPTER I"`. An article that follows `CHAPTER II` gets the new heading.
+
+If the lookback finds no heading within the window, the chunk's `heading` field is `null`.
+
+## Subdividing long articles
+
+When an article's body exceeds `maxChunkTokens × 5` characters (a soft byte budget that maps to roughly the token budget), the splitter subdivides it.
+
+Two subdivision strategies, in order of preference:
+
+1. **Lettered points** (`a)`, `b)`, `c)`...): if the article enumerates clauses, split at those boundaries. Each clause stays intact.
+2. **Line boundaries**: split when adding the next line would exceed the byte budget. Never splits mid-line.
+
+Both keep article + heading metadata identical across the sub-chunks, so the consumer sees `article: "5"` repeated across however many sub-chunks the original article was broken into.
+
+## Bilingual support
+
+The patterns are unioned across Spanish and English in a single regex — no language flag, no per-document configuration. Mixed documents (e.g., English-translated Spanish codes with parallel text) chunk on whichever marker the splitter sees first on each line.
+
+The bilingual support extends to the heading lookback, so an English `CHAPTER I` heading attaches to following Spanish `Art. 1.- ...` articles in a mixed document.

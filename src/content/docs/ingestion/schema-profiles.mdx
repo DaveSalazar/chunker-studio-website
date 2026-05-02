@@ -1,0 +1,93 @@
+---
+title: Schema profiles
+description: How a profile maps chunk fields onto your Postgres columns.
+---
+
+A schema profile is a saved mapping between Chunker Studio's internal chunk shape (text, embedding, article, heading) and a row in your Postgres table. Profiles also pin the embedding provider, the model, and the document-level fields the operator must fill in before each ingest.
+
+## Anatomy of a profile
+
+```ts
+{
+  id: "legal-references",
+  name: "Article-based references",
+  description: "...",
+  table: "corpus_chunks",
+  textColumn: "text",
+  embeddingColumn: "embedding",
+  articleColumn: "article",      // null when the schema doesn't track articles
+  headingColumn: "heading",      // null when the schema doesn't track headings
+  documentFields: [...],
+  chunking: "articleAware",       // default chunker for this profile
+  embedding: {
+    providerId: "openai",
+    model: "text-embedding-3-small",
+    dimensions: 1536
+  },
+  builtIn: true                   // bundled profiles can be edited but not deleted
+}
+```
+
+## Required fields
+
+`table`, `textColumn`, and `embeddingColumn` are required. The chunker won't ingest without them — it would have nowhere to put the text or the vector.
+
+Everything else (`articleColumn`, `headingColumn`, `documentFields`, the embedding pin) is optional. A minimal profile that just dumps text + vectors into a 2-column table is valid.
+
+## Document fields
+
+Per-ingest constants. Each `DocumentField` becomes one column on every row inserted by a given ingest:
+
+```ts
+{
+  key: "sourceName",
+  column: "source_name",
+  label: "Source name",
+  hint: "Stored as source_name. Existing rows for this name are replaced.",
+  kind: "text",          // or "select"
+  required: true,
+  isSourceKey: true,     // one field per profile may carry this flag
+  options: [...]         // for "select" fields
+}
+```
+
+The operator fills these in via the **Ingest** dialog before the run. The same value goes into every row of that ingest.
+
+`kind: "select"` renders a dropdown with the options you provide. `kind: "text"` is a free-text input. `defaultValue` pre-fills the field; `required` blocks the ingest button until a value is present.
+
+## The source key
+
+At most one document field per profile may carry `isSourceKey: true`. That field becomes the natural key for replace-by-source semantics during ingest:
+
+> Before INSERTing the new chunks, delete every existing row where `<source-key-column> = <operator-supplied-value>`.
+
+This makes re-ingesting an updated version of a document idempotent — no duplicate rows accumulate.
+
+If no field is flagged, no DELETE runs and rows accumulate forever. That's the right shape for append-only audit corpora; for retrieval corpora you almost always want a source key.
+
+## Built-in profiles
+
+Two profiles ship with the app:
+
+- **`legal-references`** — Article-aware chunking against `corpus_chunks(text, embedding, article, heading, source_name, source_type)`. `source_name` is the source key.
+- **`legal-templates`** — Paragraph chunking against `template_chunks(text, embedding, heading, template_name, template_type)`. `template_name` is the source key.
+
+Both are flagged `builtIn: true` — you can edit any field (rename columns to match your schema, adjust the source-type options), but you cannot delete them. To start fresh, duplicate one and edit the copy.
+
+## Authoring a new profile
+
+**Configure → Schemas → New profile**. A wizard walks you through:
+
+1. **Identity** — name, description.
+2. **Postgres mapping** — table, text/embedding columns, optional article/heading columns.
+3. **Document fields** — add as many as you need; flag at most one as the source key.
+4. **Chunker default** — article-aware or paragraph.
+5. **Embedding pin** — provider, model, dimensions.
+
+Save. The profile is immediately available in the Ingest dialog dropdown.
+
+## Migrating between profiles
+
+Profiles are loose — they don't enforce that two profiles point at distinct tables, distinct columns, or distinct embedding pins. So you can ingest the same source document under multiple profiles to populate different tables, or experiment with two different embedding models side-by-side.
+
+What you can't do (yet) is migrate existing rows from one profile's column layout to another. If you change column names on a profile after ingesting, the next ingest will write to the new columns; old rows stay where they were.

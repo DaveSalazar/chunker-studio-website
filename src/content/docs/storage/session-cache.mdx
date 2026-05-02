@@ -1,0 +1,63 @@
+---
+title: The session cache
+description: A local SQLite database that keeps parsing and chunking results between launches.
+---
+
+Chunker Studio stores every successful parse and every chunking run in a per-user SQLite file. Re-opening a document you've already parsed skips the parse step entirely; re-running a chunker with settings you've already used returns instantly from cache.
+
+## Where it lives
+
+The database file is named `session.db` and lives inside Electron's per-user `userData` directory:
+
+| Platform | Path |
+| --- | --- |
+| macOS | `~/Library/Application Support/chunker-studio/session.db` |
+| Windows | `%APPDATA%\chunker-studio\session.db` |
+| Linux | `~/.config/chunker-studio/session.db` |
+
+It's opened in WAL mode (`journal_mode = WAL`) so concurrent reads don't block writes. Foreign keys are on (`foreign_keys = ON`) — deleting a chunking run cascades to its chunks.
+
+## What's cached
+
+Three tables:
+
+- **`parsed_documents`** — one row per parsed file. Keyed by `file_hash` (SHA-256 of the bytes). Stores the extracted text, page count, page offsets (PDFs only), warnings, and the access timestamp.
+- **`chunking_runs`** — one row per `(text_hash, settings_hash)` pair. Stores the chunking settings JSON, totals, strategy, normalized text, and the access timestamp.
+- **`chunks`** — one row per chunk in a run, keyed by `(text_hash, settings_hash, chunk_index)`. Includes `manually_edited` (0 or 1).
+
+## How cache keys work
+
+- **Parses** are keyed on the SHA-256 of the file's bytes. Same bytes, same key. Renaming or moving a file doesn't invalidate the cache.
+- **Chunkings** are keyed on `(textHash, settingsHash)`:
+  - `textHash` = SHA-256 of the file's extracted text (so different file formats containing identical text share a cache).
+  - `settingsHash` = SHA-256 of a stable JSON-serialized subset of the settings — only the fields that affect chunker output, never view-only ones.
+
+This means changing `duplicateMinChars` doesn't re-run the chunker; changing `maxChunkTokens` does, and the new run is cached side-by-side with the old one (no eviction).
+
+## Manual edits and cache invalidation
+
+Manually edited chunks (boundary drags) are stored in the same `chunks` table but flagged `manually_edited = 1`. Re-running the chunker at the same settings hash:
+
+1. Deletes all `manually_edited = 0` rows (auto chunks).
+2. Inserts the new chunker output, but the upsert has a `WHERE manually_edited = 0` guard — so existing manual rows at the same `chunk_index` survive the operation.
+
+Manual edits are scoped to one `(textHash, settingsHash)` pair. If you edit a chunk under one settings hash and then change settings, the edit is not carried over — the new settings hash is a fresh row in `chunking_runs` with no chunks yet.
+
+## Clearing the cache
+
+There's no in-app "Clear cache" yet. To wipe:
+
+1. Quit Chunker Studio.
+2. Delete `session.db` from the path above.
+3. Relaunch.
+
+The schema is recreated on first read of an empty database, with `schema_meta.version` stamped to the current migration version.
+
+## Schema migrations
+
+The schema is versioned in a `schema_meta` table with a single `version` row. On startup, `migrate(db)` walks forward from the stored version to the current code version, applying each step idempotently:
+
+- **v1 → v2** — added `parsed_documents.unsupported_reason`. Cached scanned PDFs flow through as `unsupportedReason: "scanned-pdf"` instead of being silently re-parsed.
+- **v2 → v3** — added `parsed_documents.page_offsets_json`. Pre-v3 cached parses come back without `pageOffsets`, so click-to-page is silently disabled until you re-parse.
+
+Migrations are guarded by `columnExists` checks so re-running them is safe.
